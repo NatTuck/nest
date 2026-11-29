@@ -165,12 +165,26 @@ export function SpaceFeed({ space, blueprint, spaceAgents }) {
     const content = inputValue.trim();
     if (!content || !recipient) return;
 
-    setInputValue("");
     setSendError(null);
 
-    sendSpaceNote(space.id, recipient, content, mode, undefined, (err) => {
-      setSendError(errorText(err, "Could not send the note."));
-    });
+    sendSpaceNote(
+      space.id,
+      recipient,
+      content,
+      mode,
+      () => {
+        // Cleared only once the server has the note, and only while it is
+        // still the note this send consumed — a refusal (a `/…` note is
+        // refused: the feed has no command plane) must not eat what the user
+        // typed.
+        if (useStore.getState().drafts[draftKey] === inputValue) {
+          setInputValue("");
+        }
+      },
+      (err) => {
+        setSendError(errorText(err, "Could not send the note."));
+      },
+    );
   };
 
   return (

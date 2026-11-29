@@ -17,7 +17,7 @@ import {
   stopMessage,
   retryCompaction,
   compactionLoopOk,
-  compactAgent,
+  sendCommand,
   reloadAgent,
   editAgent,
   requestHistory,
@@ -46,7 +46,7 @@ import { useAgentMode } from "../hooks/useAgentMode";
 import { buildChatHistory } from "../utils/chatHistory.js";
 import { describeEditError, getStatusLabel } from "../utils/chatErrors.js";
 import { errorText } from "../utils/errorText";
-import { parseSlashCommand, SLASH_COMMANDS } from "../utils/slashCommands.js";
+import { SLASH_COMMANDS } from "../utils/slashCommands.js";
 import { runningJobCount } from "../utils/shellJobs.js";
 
 // Stable empty fallbacks so selector return values are
@@ -57,16 +57,6 @@ const EMPTY_MESSAGES = [];
 const EMPTY_HISTORY = [];
 const EMPTY_JOBS = [];
 const EMPTY_MODES = [];
-
-// Slash-command dispatch: a command's name (from `SLASH_COMMANDS`) maps
-// to the action run when it is submitted. The action receives the parsed
-// `args` (the trimmed text after the command) so nothing is silently
-// dropped. These are control-plane pushes that do not create a user
-// message. Unknown `/foo` text parses to `null` and falls through to a
-// normal chat message (no silent drop).
-const SLASH_COMMAND_ACTIONS = {
-  compact: compactAgent,
-};
 
 /**
  * Chat Page component
@@ -378,39 +368,47 @@ export function ChatPage() {
   }, [name, spaceId]);
 
   const handleSendMessage = () => {
-    if (!inputValue.trim()) {
+    const text = inputValue.trim();
+    if (!text) {
       return;
     }
 
-    // Slash commands are control-plane: they push a dedicated event
-    // instead of a chat message (no optimistic user bubble). Unknown
-    // `/foo` parses to `null` and falls through to a normal message.
+    // A slash-prefixed draft is a control-plane message. The client forwards it
+    // verbatim, the control plane answers, and the client reports: the command
+    // set, the parsing and every refusal are the server's
+    // (`Nest.Agents.Commands`). Nothing here may turn one into chat text or
+    // invent a refusal of its own — an agent that is busy is the server's to
+    // refuse, and a command it refuses must stay a command, because a chat
+    // message would hand the model an instruction it cannot run.
     //
-    // While the agent is busy the branch is skipped: the composer is in
-    // "queue a message" mode (the suggestion menu is hidden too), and
-    // every control-plane command is rejected mid-turn — pushing one
-    // would clear the input and answer with an error banner. The text is
-    // queued as ordinary chat instead.
-    const parsed = isAgentBusy ? null : parseSlashCommand(inputValue);
-    const action = parsed ? SLASH_COMMAND_ACTIONS[parsed.name] : undefined;
-
-    if (action) {
-      setInputValue("");
+    // The draft survives a refusal, so it is cleared only once the server has
+    // accepted the command.
+    if (text.startsWith("/")) {
       setSendError(null);
-      action(name, parsed.args, (err) => {
-        setSendError(err?.reason || err?.message || "Failed to run command");
+
+      sendCommand(name, text, {
+        onOk: () => {
+          // The user may have started typing again while the round trip ran;
+          // clear only the draft this command consumed.
+          if (useStore.getState().drafts[name] === inputValue) {
+            setInputValue("");
+          }
+        },
+        onError: (err) => {
+          setSendError(errorText(err, "Failed to run the command"));
+        },
       });
+
       return;
     }
 
-    const content = inputValue.trim();
     // The draft the selector holds is what this message asks for; the server
     // applies it on delivery and states it back in the message's own prefix.
     const mode = currentMode ?? defaultMode;
     setInputValue("");
     setSendError(null);
 
-    sendMessage(name, content, mode, (err) => {
+    sendMessage(name, text, mode, (err) => {
       // A channel `error` reply is `{reason, path?, type?}` and has no
       // `.message`, so the shared helper is what turns the workspace's
       // config-file refusal into its sentence (with the path) instead of the

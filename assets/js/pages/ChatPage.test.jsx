@@ -107,11 +107,11 @@ import {
   stopMessage,
   retryCompaction,
   compactionLoopOk,
-  compactAgent,
+  sendCommand,
 } from "../channels";
 // Spread the real module and override only the calls these tests spy
 // on. Enumerating the exports by hand means a new module-scope import
-// in any page (e.g. ChatPage's `compactAgent`) breaks this file with a
+// in any page (e.g. ChatPage's `sendCommand`) breaks this file with a
 // confusing "No export is defined on the mock" error.
 vi.mock("../channels", async () => {
   const actual = await vi.importActual("../channels");
@@ -123,7 +123,7 @@ vi.mock("../channels", async () => {
     stopMessage: vi.fn(),
     retryCompaction: vi.fn(),
     compactionLoopOk: vi.fn(),
-    compactAgent: vi.fn(),
+    sendCommand: vi.fn(),
     editAgent: mocks.editAgent,
   };
 });
@@ -165,7 +165,6 @@ vi.mock("../components/EditAgentDialog", () => ({
 
 import { ChatPage } from "./ChatPage";
 import { stubDesktopQuery } from "../test/match_media";
-import { SLASH_COMMANDS } from "../utils/slashCommands.js";
 
 // The same page, but with a `navigate` the test can call: the route keeps
 // `ChatPage` mounted when `:name` changes, and that is the case a draft held in
@@ -2441,126 +2440,128 @@ describe("ChatPage slash commands", () => {
   beforeEach(() => {
     mockAgentsCache = {};
     sendMessage.mockClear();
-    compactAgent.mockClear();
+    sendCommand.mockClear();
   });
 
-  function renderIdleAgent() {
+  function renderAgent(agentState) {
     mockAgentsCache = {
       "test-agent": {
         status: "connected",
-        agentState: "idle",
-        messages: [],
-        model: { name: "qwen3.5-plus" },
-      },
-    };
-    return renderChat();
-  }
-
-  it("dispatches /compact to compactAgent and clears the input without sending a message", () => {
-    renderIdleAgent();
-
-    const textarea = screen.getByLabelText("Message");
-    fireEvent.change(textarea, { target: { value: "/compact" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-    expect(compactAgent).toHaveBeenCalledTimes(1);
-    expect(compactAgent).toHaveBeenCalledWith(
-      "test-agent",
-      "",
-      expect.any(Function),
-    );
-    expect(sendMessage).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Message").value).toBe("");
-  });
-
-  it("queues a slash command as chat text while the agent is busy", () => {
-    mockAgentsCache = {
-      "test-agent": {
-        status: "connected",
-        agentState: "streaming",
+        agentState,
         messages: [],
         currentMode: "act",
         defaultMode: "act",
         model: { name: "qwen3.5-plus" },
       },
     };
-    renderChat();
+    return renderChat();
+  }
 
+  function submit(text) {
     const textarea = screen.getByLabelText("Message");
-    fireEvent.change(textarea, { target: { value: "/compact" } });
+    fireEvent.change(textarea, { target: { value: text } });
     fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    return textarea;
+  }
 
-    // A control-plane command is rejected mid-turn, so the text is
-    // queued as ordinary chat instead of being pushed (and cleared) for
-    // an error banner.
-    expect(compactAgent).not.toHaveBeenCalled();
-    expect(sendMessage).toHaveBeenCalledWith(
+  // The callbacks ChatPage handed to `sendCommand` for the last submission.
+  function lastCallbacks() {
+    return sendCommand.mock.calls.at(-1)[2];
+  }
+
+  it("sends a slash draft to the control plane, verbatim, and never as chat", () => {
+    renderAgent("idle");
+    submit("/compact focus on tests");
+
+    // The server parses the text; the client forwards it whole and decides
+    // nothing about it.
+    expect(sendCommand).toHaveBeenCalledTimes(1);
+    expect(sendCommand).toHaveBeenCalledWith(
       "test-agent",
-      "/compact",
-      "act",
-      expect.any(Function),
-    );
-  });
-
-  it("passes the parsed args through to compactAgent", () => {
-    renderIdleAgent();
-
-    const textarea = screen.getByLabelText("Message");
-    fireEvent.change(textarea, {
-      target: { value: "/compact focus on tests" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-    expect(compactAgent).toHaveBeenCalledWith(
-      "test-agent",
-      "focus on tests",
-      expect.any(Function),
+      "/compact focus on tests",
+      { onOk: expect.any(Function), onError: expect.any(Function) },
     );
     expect(sendMessage).not.toHaveBeenCalled();
   });
 
-  it("has a dispatch entry for every registered slash command", () => {
-    for (const command of SLASH_COMMANDS) {
-      const { unmount } = renderIdleAgent();
-      sendMessage.mockClear();
+  it("routes a slash draft to the control plane while the agent is busy", () => {
+    // The regression this pins: a busy agent used to make the composer send
+    // the command to the model as prose, which then wrote a summary instead
+    // of compacting. A command is a command whatever the agent is doing, and
+    // the refusal — if there is one — is the server's to give.
+    renderAgent("streaming");
+    submit("/compact");
 
-      const textarea = screen.getByLabelText("Message");
-      fireEvent.change(textarea, { target: { value: `/${command.name}` } });
-      fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-      // A registered command with no dispatch entry would fall through
-      // to a normal chat message.
-      expect(
-        sendMessage,
-        `/${command.name} must be wired to a dispatch entry`,
-      ).not.toHaveBeenCalled();
-      unmount();
-    }
+    expect(sendCommand).toHaveBeenCalledWith("test-agent", "/compact", {
+      onOk: expect.any(Function),
+      onError: expect.any(Function),
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Message").value).toBe("/compact");
   });
 
-  it("sends an unknown /command as a normal chat message", () => {
-    renderIdleAgent();
+  it("clears the draft only once the server has accepted the command", () => {
+    renderAgent("idle");
+    submit("/compact");
 
-    const textarea = screen.getByLabelText("Message");
-    fireEvent.change(textarea, { target: { value: "/unknown" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+    // Nothing is cleared optimistically: until the server answers, the draft
+    // is the only copy of what the user asked for.
+    expect(screen.getByLabelText("Message").value).toBe("/compact");
 
-    expect(compactAgent).not.toHaveBeenCalled();
+    act(() => lastCallbacks().onOk());
+
+    expect(screen.getByLabelText("Message").value).toBe("");
+  });
+
+  it("keeps a draft the user has typed into since sending", () => {
+    renderAgent("idle");
+    const textarea = submit("/compact");
+
+    // The round trip is short but not instantaneous, and text typed during it
+    // is the user's — not the command's — so accepting the command must not
+    // wipe it.
+    fireEvent.change(textarea, { target: { value: "/compact keep typing" } });
+    act(() => lastCallbacks().onOk());
+
+    expect(screen.getByLabelText("Message").value).toBe("/compact keep typing");
+  });
+
+  it("surfaces the server's refusal and keeps the draft", () => {
+    renderAgent("idle");
+    submit("/nonsense");
+
+    act(() =>
+      lastCallbacks().onError({
+        reason: "unknown_command",
+        command: "nonsense",
+      }),
+    );
+
+    expect(screen.getByText("/nonsense is not a command.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Message").value).toBe("/nonsense");
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("says why a refused command could not run", () => {
+    renderAgent("compacting");
+    submit("/compact");
+
+    act(() => lastCallbacks().onError({ reason: "agent_status_compacting" }));
+
+    expect(
+      screen.getByText(
+        "The agent is compacting the conversation right now — try again when it's idle.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("sends plain text as a chat message", () => {
+    renderAgent("idle");
+    submit("hello");
+
+    expect(sendCommand).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledTimes(1);
-    expect(sendMessage.mock.calls[0][1]).toBe("/unknown");
-  });
-
-  it("surfaces a compactAgent onError in the send error banner", () => {
-    renderIdleAgent();
-
-    const textarea = screen.getByLabelText("Message");
-    fireEvent.change(textarea, { target: { value: "/compact" } });
-    fireEvent.click(screen.getByRole("button", { name: /send/i }));
-
-    const errorCallback = compactAgent.mock.calls[0][2];
-    act(() => errorCallback({ reason: "agent_status_compacting" }));
-
-    expect(screen.getByText("agent_status_compacting")).toBeInTheDocument();
+    expect(sendMessage.mock.calls[0][1]).toBe("hello");
   });
 });
 

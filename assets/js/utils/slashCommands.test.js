@@ -1,60 +1,13 @@
 /**
  * Tests for `js/utils/slashCommands.js`.
  *
- * The registry/parser powers the composer's `/command` handling and the
- * click-only autocomplete menu.
+ * The list is an autocomplete hint — the command set and every refusal belong
+ * to `Nest.Agents.Commands` on the server — so what is tested here is only the
+ * menu: which entries it offers for a partial token.
  */
 
 import { describe, expect, it } from "vitest";
-import {
-  SLASH_COMMANDS,
-  parseSlashCommand,
-  commandSuggestions,
-} from "./slashCommands.js";
-
-describe("parseSlashCommand", () => {
-  it("parses a registered command, trimming surrounding whitespace", () => {
-    expect(parseSlashCommand("/compact")).toEqual({
-      name: "compact",
-      args: "",
-    });
-    expect(parseSlashCommand("  /compact  ")).toEqual({
-      name: "compact",
-      args: "",
-    });
-  });
-
-  it("parses a command with trailing arguments", () => {
-    expect(parseSlashCommand("/compact focus on tests")).toEqual({
-      name: "compact",
-      args: "focus on tests",
-    });
-  });
-
-  it("keeps the full remainder as args, preserving newlines and inner spacing", () => {
-    expect(parseSlashCommand("/compact focus on\nmultiple lines")).toEqual({
-      name: "compact",
-      args: "focus on\nmultiple lines",
-    });
-    expect(parseSlashCommand("/compact  keep   inner   spaces")).toEqual({
-      name: "compact",
-      args: "keep   inner   spaces",
-    });
-  });
-
-  it("returns null for empty input, a bare slash, unknown commands, and plain text", () => {
-    expect(parseSlashCommand("")).toBeNull();
-    expect(parseSlashCommand("/")).toBeNull();
-    expect(parseSlashCommand("/unknown")).toBeNull();
-    expect(parseSlashCommand("/compactx")).toBeNull();
-    expect(parseSlashCommand("hello")).toBeNull();
-  });
-
-  it("tolerates nullish input", () => {
-    expect(parseSlashCommand(null)).toBeNull();
-    expect(parseSlashCommand(undefined)).toBeNull();
-  });
-});
+import { SLASH_COMMANDS, commandSuggestions } from "./slashCommands.js";
 
 describe("commandSuggestions", () => {
   it("suggests matching commands for a bare or partial slash token", () => {

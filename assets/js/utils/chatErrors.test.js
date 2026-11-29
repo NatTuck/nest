@@ -5,6 +5,7 @@ import { describe, it, expect } from "vitest";
 import {
   describeCreateError,
   describeEditError,
+  describeSendError,
   describeSpaceEditError,
   getStatusLabel,
 } from "./chatErrors.js";
@@ -314,5 +315,65 @@ describe("describeCreateError", () => {
     );
     expect(describeCreateError({})).toBe("Failed to create space.");
     expect(describeCreateError(undefined)).toBe("Failed to create space.");
+  });
+});
+
+describe("describeSendError", () => {
+  it("says which status refused the send, and that waiting will fix it", () => {
+    // The server's statuses, each said as the state it is. A refused command
+    // is not a message, so the sentence has to tell the user that nothing was
+    // sent and that trying again is the remedy.
+    expect(describeSendError({ reason: "agent_status_streaming" })).toBe(
+      "The agent is streaming a response right now — try again when it's idle.",
+    );
+    expect(describeSendError({ reason: "agent_status_executing_tools" })).toBe(
+      "The agent is running tools right now — try again when it's idle.",
+    );
+    expect(describeSendError({ reason: "agent_status_compacting" })).toBe(
+      "The agent is compacting the conversation right now — try again when it's idle.",
+    );
+
+    // A status this build does not know is still a refusal: "busy" is true of
+    // every one of them, and a missing sentence would show the raw enum.
+    expect(describeSendError({ reason: "agent_status_something_new" })).toBe(
+      "The agent is busy right now — try again when it's idle.",
+    );
+  });
+
+  it("quotes the command the server did not recognise", () => {
+    expect(
+      describeSendError({ reason: "unknown_command", command: "nonsense" }),
+    ).toBe("/nonsense is not a command.");
+    // The name is optional on the wire; without it the sentence still says
+    // what happened.
+    expect(describeSendError({ reason: "unknown_command" })).toBe(
+      "That is not a command.",
+    );
+  });
+
+  it("explains the other command refusals", () => {
+    expect(describeSendError({ reason: "empty_command" })).toMatch(
+      /after the slash/i,
+    );
+    expect(describeSendError({ reason: "invalid_command" })).toMatch(
+      /could not be read/i,
+    );
+    // Silence is not success: the composer keeps the draft until the server
+    // accepts, so a lost reply has to read as a failure.
+    expect(describeSendError({ reason: "command_timeout" })).toMatch(
+      /No reply/i,
+    );
+    // The feed has no command plane, so a command typed there points at the
+    // page that does.
+    expect(describeSendError({ reason: "commands_are_not_notes" })).toMatch(
+      /agent's page/i,
+    );
+  });
+
+  it("returns null for everything else, so the shared fallbacks still apply", () => {
+    expect(describeSendError({ reason: "agent_not_found" })).toBeNull();
+    expect(describeSendError({ reason: 42 })).toBeNull();
+    expect(describeSendError({ message: "boom" })).toBeNull();
+    expect(describeSendError(undefined)).toBeNull();
   });
 });

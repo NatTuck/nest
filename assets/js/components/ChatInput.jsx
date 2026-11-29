@@ -48,9 +48,6 @@ import { commandSuggestions } from "../utils/slashCommands.js";
  *   a spinner) and is disabled until the next `chat:status` push
  *   transitions the agent back to idle and the page re-renders with
  *   `isBusy=false`.
- * - The slash-command suggestion menu is suppressed while `isBusy`:
- *   the queued path carries ordinary chat text, and a slash command is
- *   a control-plane push that cannot take effect mid-turn.
  *
  * Props:
  * - `history`: array of `{ content: string, mode: string | null }`,
@@ -342,11 +339,9 @@ export function ChatInput({
 
   // Slash-command autocomplete suggestions. Only while the input is
   // interactive and the text is a `/<partial>`; empty otherwise (so the
-  // menu is absent for ordinary messages). Suppressed while `isBusy`:
-  // the queued path carries ordinary chat text, and a slash command is
-  // a control-plane push that cannot take effect mid-turn.
-  const suggestions =
-    !disabled && !isBusy ? commandSuggestions(value, commands) : [];
+  // menu is absent for ordinary messages). The menu only fills the input —
+  // it never sends — so it is not conditional on the agent's status.
+  const suggestions = !disabled ? commandSuggestions(value, commands) : [];
 
   return (
     <form

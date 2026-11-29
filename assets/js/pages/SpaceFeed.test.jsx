@@ -57,12 +57,16 @@ function useDrafts() {
   }, []);
   return mockDrafts;
 }
-vi.mock("../store", () => ({
-  useStore: (selector) => {
+vi.mock("../store", () => {
+  const useStore = (selector) => {
     const drafts = useDrafts();
     return selector({ ...mockState, drafts, setDraft });
-  },
-}));
+  };
+  // Event handlers read the store directly, as the real one allows — the
+  // composer's clear-on-accept compares the live draft with the one it sent.
+  useStore.getState = () => ({ ...mockState, drafts: mockDrafts, setDraft });
+  return { useStore };
+});
 
 // The hook is covered directly by `useScrollToBottom.test.js` (23 tests over
 // fabricated element metrics). Mocking it here is about the *wiring*: that the
@@ -154,6 +158,10 @@ function renderFeed(props = {}) {
 beforeEach(() => {
   mocks.requestSpaceFeed.mockReset();
   mocks.sendSpaceNote.mockReset();
+  // The real send answers on success, and the composer clears the draft from
+  // that answer — so the default mock has to answer too, or every send test
+  // would be exercising a path the server never has.
+  mocks.sendSpaceNote.mockImplementation((...args) => args[4]?.());
   mocks.dismissSpaceQueries.mockReset();
   mocks.editSpace.mockReset();
   mocks.cancelEditSpace.mockReset();
@@ -699,8 +707,33 @@ describe("SpaceFeed", () => {
       "plan",
     ]);
 
-    // The input is cleared on send, like the agent page's composer.
+    // The input is cleared on send, like the agent page's composer — once the
+    // server has the note.
     expect(screen.getByLabelText("Message")).toHaveValue("");
+  });
+
+  it("keeps the note when the server refuses it", () => {
+    renderFeed();
+
+    // The feed has no command plane, so it refuses a `/…` note. The refusal
+    // must not eat what the user typed: the sentence points at the agent page,
+    // and the text is still there to take with them.
+    mocks.sendSpaceNote.mockImplementation(
+      (_spaceId, _to, _content, _mode, _onOk, onError) =>
+        onError({ reason: "commands_are_not_notes" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Message"), {
+      target: { value: "/compact keep the goals" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(
+      screen.getByText("Slash commands run on the agent's page."),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Message")).toHaveValue(
+      "/compact keep the goals",
+    );
   });
 
   it("sends to the agent the picker selects", () => {

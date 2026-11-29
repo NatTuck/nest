@@ -1,13 +1,15 @@
 /**
- * Slash-command registry and parser.
+ * Slash-command hints for the composer.
  *
- * A command is declared once here (`{ name, description }`) and wired to
- * an action in `ChatPage`'s dispatch map. The parser and the autocomplete
- * are command-agnostic: adding a command is a registry entry plus, for a
- * server command, a dispatch entry and a channel `handle_in`.
+ * This module is a **hint**, not the command set: `Nest.Agents.Commands` on the
+ * server decides what a `/…` submission means and gives every refusal (an
+ * unknown name, an agent that is not idle). The list here only drives the
+ * autocomplete menu, which fills the input and never sends, so a drift between
+ * the two can offer a command the server rejects — a visible error — and can
+ * never change what a submission does.
  *
- * This module is pure (no channel/store imports) so it is unit-testable
- * in isolation.
+ * Adding a command is therefore a server-side clause plus an entry here for the
+ * menu; this module must not grow a parser of its own.
  */
 
 export const SLASH_COMMANDS = [
@@ -16,34 +18,6 @@ export const SLASH_COMMANDS = [
     description: "Compact the conversation to free up context.",
   },
 ];
-
-/**
- * Parse a composer submission into a registered slash command.
- *
- * Returns `{ name, args }` only when the trimmed text's first token is a
- * registered command name (e.g. `/compact`, or `/compact foo` → args
- * `"foo"`). `args` is the trimmed remainder after the command token, with
- * internal whitespace (including newlines) preserved. Returns `null` for
- * empty input, a bare `/`, an unknown command, or plain text — the caller
- * treats `null` as an ordinary message (no silent drop).
- */
-export function parseSlashCommand(text) {
-  const trimmed = (text ?? "").trim();
-  if (!trimmed.startsWith("/")) return null;
-
-  // The command token runs up to the first whitespace; the rest is args.
-  const separatorIndex = trimmed.search(/\s/);
-  const token =
-    separatorIndex === -1 ? trimmed : trimmed.slice(0, separatorIndex);
-  const name = token.slice(1);
-
-  if (!SLASH_COMMANDS.some((command) => command.name === name)) return null;
-
-  return {
-    name,
-    args: separatorIndex === -1 ? "" : trimmed.slice(separatorIndex).trim(),
-  };
-}
 
 /**
  * The commands to suggest for the current composer text.

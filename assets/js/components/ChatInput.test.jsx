@@ -833,9 +833,14 @@ describe("ChatInput", () => {
       expect(screen.queryByRole("listbox")).toBeNull();
     });
 
-    it("suppresses the menu while the agent is busy (queued sends are chat text)", () => {
+    it("shows the menu while the agent is busy (the menu never sends)", () => {
+      // A slash draft is a command whether or not the agent is busy — the
+      // server decides whether it can run — so the hint is not conditional on
+      // the agent's status.
       setup({ value: "/", commands, isBusy: true });
-      expect(screen.queryByRole("listbox")).toBeNull();
+      expect(
+        screen.getByRole("listbox", { name: "Slash command suggestions" }),
+      ).toBeInTheDocument();
     });
 
     it("shows no menu when no commands are registered", () => {

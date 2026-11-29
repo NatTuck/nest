@@ -600,25 +600,39 @@ export function retryCompaction(agentId, onError) {
 }
 
 /**
- * Request that the agent compact its conversation now (`/compact`).
- * `focus`, when non-empty, is the trimmed text after the command and is
- * sent as the compaction focus. Control-plane only: unlike `sendMessage`
- * it appends no user message and does not set `waitingForResponse` — the
- * existing `compacting` status broadcast and compaction divider are the
- * feedback. A no-op when the channel isn't connected.
+ * Send a slash command (`/compact`, `/compact <focus>`, …) to the agent.
+ *
+ * The text goes to the server **verbatim**: the control plane parses it, owns
+ * the command set and answers every refusal (an unknown name, a bare `/`, an
+ * agent that is not idle). This function decides nothing, and in particular it
+ * never falls back to `sendMessage` — a slash draft is a command whatever its
+ * name is, and a chat message would hand the model an instruction it cannot
+ * run. Control-plane only: unlike `sendMessage` it appends no user message and
+ * does not set `waitingForResponse`; the `compacting` status broadcast and the
+ * compaction divider are the feedback.
+ *
+ * `onOk` fires when the server accepted the command, which is the only moment
+ * the caller may clear the draft. A lost reply is reported as
+ * `{reason: "command_timeout"}` rather than left looking like a success.
  */
-export function compactAgent(agentId, focus, onError) {
+export function sendCommand(agentId, text, { onOk, onError } = {}) {
   const channel = agentChannels.get(agentId);
   if (!channel) {
     if (onError) onError(new Error("Not connected to agent"));
     return;
   }
 
-  const payload = focus ? { focus } : {};
-
-  channel.push("chat:compact", payload).receive("error", (err) => {
-    if (onError) onError(err);
-  });
+  channel
+    .push("chat:command", { text })
+    .receive("ok", () => {
+      if (onOk) onOk();
+    })
+    .receive("error", (err) => {
+      if (onError) onError(err);
+    })
+    .receive("timeout", () => {
+      if (onError) onError({ reason: "command_timeout" });
+    });
 }
 
 /**
