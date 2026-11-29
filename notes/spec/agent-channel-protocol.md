@@ -67,10 +67,10 @@ Sent when a message (user, assistant, tool, or system) is finalized and appended
 
 **Payload Shape:**
 The payload is the result of `Nest.Messages.Message.to_json/1`.
-- **Assistant messages** include `content`, `thinking`, `toolCalls`, and `apiLogs`.
-- **Tool messages** include `toolResults`.
-- **User/System messages** include `content`.
-- All include `index`, `role`, and optionally `tokens`.
+- **Every row** carries `index`, `role`, `parts` and `apiLogs`, plus `tokens` when the row has a token count. There is no single `content` string: `parts` is a list of the parts' own JSON — `{"kind": "text", "text": …}`, `{"kind": "thinking", "thinking": …, "signature": …}`, `{"kind": "tool_use", "id": …, "name": …, "arguments": …}`, `{"kind": "tool_result", "toolCallId": …, "name": …, "content": …, "arguments": …, "isError": …}`, and `refusal` / `media`.
+- **Assistant rows** also carry `usage`, `finishReason`, `model` and `metadata`.
+- **User and system rows** also carry `mode` (the mode the row asked for, `null` when none); a user row may carry `origin`, `composed` and `commandOutputParts`.
+- **Compaction markers** (`role: "compaction"`) carry `archivedCount`, `compactionCount`, `tokensCompacted`, `tokensCompactedTo` and `occurredAt`, and have no `parts`.
 
 ### `chat:status`
 Broadcast whenever the agent's operational status or metadata changes.
@@ -79,16 +79,24 @@ Broadcast whenever the agent's operational status or metadata changes.
 ```json
 {
   "name": "Code Reviewer",
+  "space_id": 12,
   "model": {"name": "gpt-4o", "provider": "openai"},
-  "messageCount": 14,
+  "workspacePath": "/home/nat/ws",
   "status": "streaming",
-  "partial": { ... },
+  "currentMode": "build",
+  "pendingMessageCount": 1,
+  "owedReplies": [],
   "contextLimit": 128000,
   "contextLimitSource": "config",
-  "currentMode": "build",
-  "usage": {"input_tokens": 2048, "output_tokens": 512}
+  "parentId": null,
+  "parentName": null,
+  "depth": 0,
+  "usage": {"input_tokens": 2048, "output_tokens": 512},
+  "descendantUsage": { ... },
+  "totalUsage": { ... }
 }
 ```
+*   No `messageCount` and no `partial`: this frame is the status, not the transcript. The in-flight accumulator rides `init`, `chat:delta` and `chat:sync`; the row count rides `init` and `chat:sync`, and each `chat:message` is one appended row.
 
 ### `chat:error`
 Sent when a request fails or the agent encounters a critical error.
@@ -107,10 +115,19 @@ Sent when the conversation has been compacted to fit the context window.
 **Payload Example:**
 ```json
 {
-  "marker": {"index": 5, "role": "compaction", "content": "Messages archived..."}
+  "marker": {
+    "index": 5,
+    "role": "compaction",
+    "archivedCount": 12,
+    "compactionCount": 1,
+    "tokensCompacted": 41000,
+    "tokensCompactedTo": 6200,
+    "occurredAt": "2026-01-01T00:00:00Z",
+    "apiLogs": []
+  }
 }
 ```
-*   The marker only: the archived messages are fetched on demand (`chat:history`), not shipped with the frame.
+*   The marker only: the archived messages are fetched on demand (`chat:history`), not shipped with the frame. A marker has no `parts` and no `content`.
 
 ### `chat:compaction-loop`
 Sent when a compaction loop is detected (repeated compaction without progress).
@@ -171,8 +188,8 @@ A slash command: a draft whose trimmed text starts with `/`. The client sends th
 **Responses:**
 - `{:ok, %{}}`: The command was accepted. For `/compact` this means the compaction **request was staged** — the agent was `idle` — and not that it succeeded or committed: a staging failure (e.g. the system prompt is oversized) arrives asynchronously as a `chat:error` broadcast, and progress is reported by the existing `chat:status` (`compacting` → `idle`) and the `chat:compaction` marker.
 - `{:error, %{"reason" => "unknown_command", "command" => name}}`: No such command. The name is on the wire because the banner quotes it back.
-- `{:error, %{"reason" => "empty_command"}}`: The text is a bare `/` (no command name).
-- `{:error, %{"reason" => "invalid_command"}}`: The payload's `text` is missing or not a string.
+- `{:error, %{"reason" => "empty_command"}}`: The text has no command name after the `/` — a bare `/`, or `/` followed only by whitespace.
+- `{:error, %{"reason" => "invalid_command"}}`: The payload's `text` is missing or not a string, or the text is not a command at all (no leading `/`). The composer routes on that prefix, so the second case is a client bug rather than something a user can type.
 - `{:error, %{"reason" => "agent_status_<status>"}}`: The command exists but cannot run now (e.g. `agent_status_compacting`, `agent_status_streaming`).
 - `{:error, %{"reason" => "agent_not_found"}}` / `{"reason" => "agent_archived"}`: The agent is not in the registry, or its row is out of service.
 

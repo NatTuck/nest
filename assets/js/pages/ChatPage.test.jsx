@@ -2505,7 +2505,10 @@ describe("ChatPage slash commands", () => {
       onError: expect.any(Function),
     });
     expect(sendMessage).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Message").value).toBe("/compact");
+    // The draft survives: the page must not even ask for a clear. (Asserting
+    // the box's text would prove nothing here — this file's store mock clears
+    // nothing, so only the call itself can fail.)
+    expect(useStore.getState().clearDraftIfUnchanged).not.toHaveBeenCalled();
   });
 
   it("clears the draft only once the server has accepted the command", () => {
@@ -2536,8 +2539,11 @@ describe("ChatPage slash commands", () => {
     );
 
     expect(screen.getByText("/nonsense is not a command.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Message").value).toBe("/nonsense");
     expect(sendMessage).not.toHaveBeenCalled();
+    // A refusal must not eat the draft — and the box's text cannot say so,
+    // because this file's store mock clears nothing: the claim is that the
+    // page never asks for the clear.
+    expect(useStore.getState().clearDraftIfUnchanged).not.toHaveBeenCalled();
   });
 
   it("says why a refused command could not run", () => {
