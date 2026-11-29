@@ -56,10 +56,12 @@ import { commandSuggestions } from "../utils/slashCommands.js";
  *   current and archived messages. When non-empty and the input is
  *   interactive, a small muted hint is rendered below the form to
  *   advertise the keybinding.
- * - `commands`: registered slash commands (`{ name, description }`).
- *   While the input holds `/<partial>` a click-only menu of buttons is
- *   shown above the textarea. Selecting a command fills the input and
- *   returns focus to the textarea; it never sends.
+ * - `commands`: slash-command **hints** (`{ name, description }`). They are
+ *   not the command set — the server's `Nest.Agents.Commands` decides what a
+ *   submission means — so this list only drives the menu. While the input
+ *   holds `/<partial>` a click-only menu of buttons is shown above the
+ *   textarea. Selecting a command fills the input and returns focus to the
+ *   textarea; it never sends.
  */
 export function ChatInput({
   value,

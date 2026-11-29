@@ -22,11 +22,11 @@ export const SLASH_COMMANDS = [
 /**
  * The commands to suggest for the current composer text.
  *
- * Returns the registered commands whose name starts with the current
- * partial token, but only while the text is `/<partial>` (no whitespace,
- * so a spaced-out command suggests nothing). Returns `[]` for plain text
- * or a partial that already matches a command exactly (so the menu closes
- * once a command is complete).
+ * Returns the offered commands whose name starts with the current partial
+ * token, but only while the text is `/<partial>` (no whitespace, so a
+ * spaced-out command suggests nothing). Returns `[]` for plain text or a
+ * partial that already matches a command exactly (so the menu closes once a
+ * command is complete).
  */
 export function commandSuggestions(text, commands = SLASH_COMMANDS) {
   const trimmed = (text ?? "").trim();
