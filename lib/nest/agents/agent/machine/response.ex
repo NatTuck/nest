@@ -123,7 +123,7 @@ defmodule Nest.Agents.Agent.Machine.Response do
   end
 
   defp branch(:force_finalize, m, _response, assistant_msg, base) do
-    finalize_or_defer(m, assistant_msg, base, [{:finalize, :clean}, {:drain_inbox}])
+    finalize_or_defer(m, assistant_msg, base, [Phase.finalize_tag(m), {:drain_inbox}])
   end
 
   defp branch(:overflow_tool_calls, m, response, assistant_msg, base) do
@@ -157,7 +157,7 @@ defmodule Nest.Agents.Agent.Machine.Response do
 
         finalize_or_defer(m, assistant_msg, base, [
           {:log, :warning, warning},
-          {:finalize, :clean},
+          Phase.finalize_tag(m),
           {:drain_inbox}
         ])
     end
@@ -165,8 +165,10 @@ defmodule Nest.Agents.Agent.Machine.Response do
 
   defp branch(:finalize, m, _response, assistant_msg, base) do
     # A final text reply is not tool execution: append the assistant and
-    # go straight to idle (same shape as a forced finalize).
-    finalize_or_defer(m, assistant_msg, base, [{:finalize, :clean}, {:drain_inbox}])
+    # go straight to idle (same shape as a forced finalize). `finalize_tag/1`
+    # keeps a turn that registered a watch from reporting completion: it is not
+    # finished, and its real answer comes after the watch fires.
+    finalize_or_defer(m, assistant_msg, base, [Phase.finalize_tag(m), {:drain_inbox}])
   end
 
   # Append a final assistant reply, or — when persisting it would spend the

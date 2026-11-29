@@ -18,11 +18,12 @@ defmodule Nest.Agents.Agent.Machine.WaitRest do
       bridge. The ack restores alternation *before* the idle, and
       `{:record_file_access}` runs ahead of it so it still reads the batch's
       own message (a mixed batch may carry a `file-read`).
-    * `{:finalize, :waiting}`, not `{:finalize, :clean}`: the turn is over but
-      nothing is complete, so the parent is *not* told the child finished.
-      The agent will report when the message it is waiting for arrives and its
-      own turn ends for real. It is emitted *before* the drain, so a drain
-      that produces a follow event cannot skip it.
+    * the end of the turn is `{:finalize, :waiting}`, not `{:finalize, :clean}`
+      (`Phase.finalize_tag/1`, which every site that ends a chat turn reads):
+      the turn is over but nothing is complete, so the parent is *not* told the
+      child finished. The agent reports when the message it is waiting for
+      arrives and its own turn ends for real. The tag is emitted *before* the
+      drain, so a drain that produces a follow event cannot skip it.
     * a queued message is not stranded, and is not delivered through a
       transient `:idle` either: with one waiting the machine stays where it is
       and the drain's `{:inbox_drain, …}` starts the delivered message's turn
@@ -42,9 +43,14 @@ defmodule Nest.Agents.Agent.Machine.WaitRest do
 
   The gate's own budget bounds it: once the reminder is spent, this rest is the
   end of the turn and `Phase.rest/4` gives the debt up as it does at every other
-  terminal site. A reminded turn instead ends the ordinary way, so its
-  `{:finalize, _}` is `:clean`: the `:waiting` marker above is this branch's
-  alone, and a tree parent hears the child finish at that later turn end.
+  terminal site.
+
+  A reminded turn ends *later*, but it is the same turn and the watch is still
+  outstanding, so the `work.awaiting_watch` marker the batch sets rides it: its
+  `{:finalize, _}` is `{:finalize, :waiting}` too (`Phase.finalize_tag/1`).
+  Reporting completion there would make the answer the agent produces when the
+  watch fires an `:already_terminal` no-op — the child finished, as far as its
+  parent knew.
   """
 
   alias Nest.Agents.Agent.Machine
@@ -73,6 +79,11 @@ defmodule Nest.Agents.Agent.Machine.WaitRest do
   """
   @spec step(Machine.t(), term()) :: {:ok, [Machine.action()], Machine.t()}
   def step(machine, tool_msg) do
+    # The turn registered a watch, so it is not finished however it ends: the
+    # marker is what keeps its end from reporting completion to a tree parent
+    # (`Phase.finalize_tag/1`). It is set on both branches — a queued message
+    # continues the turn, and the watch is still outstanding.
+    machine = %{machine | work: %{machine.work | awaiting_watch: true}}
     ack = MessageList.waiting_ack()
     actions = [{:append, tool_msg}, {:record_file_access}, {:append, ack}]
 
@@ -102,7 +113,12 @@ defmodule Nest.Agents.Agent.Machine.WaitRest do
         {:ok, actions ++ [{:append, reminder}, :iterate], machine}
 
       :settle ->
-        Phase.rest(machine, :chat, :waiting, actions ++ [{:finalize, :waiting}, {:drain_inbox}])
+        Phase.rest(
+          machine,
+          :chat,
+          :waiting,
+          actions ++ [Phase.finalize_tag(machine), {:drain_inbox}]
+        )
     end
   end
 end

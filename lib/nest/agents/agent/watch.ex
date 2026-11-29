@@ -3,19 +3,21 @@ defmodule Nest.Agents.Agent.Watch do
   Interest registrations for the non-blocking waits (issues #54 + #62).
 
   `agents-wait` and `shell-wait` never block: the tool worker registers a
-  watch, reports that it did, and the machine **ends the caller's turn** so the
-  agent goes idle (issue #54) and a human can message it. A supervised task
-  delivers a bare `:runtime` entry when the event fires, which wakes the idle
-  agent.
+  watch, reports that it did, and the machine **ends the caller's turn** — once
+  the reply gate has settled, so a peer the agent still owes is reminded before
+  it goes quiet — so the agent goes idle (issue #54) and a human can message it.
+  A supervised task delivers a bare `:runtime` entry when the event fires, which
+  wakes the idle agent.
 
   Reporting the registration is what makes the turn-ending exact: the tool
   result of a call that registered a watch carries `state: "waiting"` (the
   entry kind `BatchSizer` cooks it from), and
-  `Machine.Transitions.tool_results/2` rests the turn for a batch whose results
-  carry it. A wait with nothing to watch — every target already idle, no other
-  agents in the space — registers nothing, returns an ordinary result, and the
-  turn simply continues, which is why both functions below return `{:waiting,
-  …}` and `{:ok, …}` as distinct shapes.
+  `Machine.WaitRest.step/2` rests the turn for a batch whose results carry it —
+  after asking the reply gate, and marking the turn as unfinished so its end is
+  not reported to a tree parent as a completion. A wait with nothing to watch —
+  every target already idle, no other agents in the space — registers nothing,
+  returns an ordinary result, and the turn simply continues, which is why both
+  functions below return `{:waiting, …}` and `{:ok, …}` as distinct shapes.
 
   ## The registration
 

@@ -36,6 +36,7 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
   alias Nest.Accounts
   alias Nest.Agents.Agent
   alias Nest.Agents.Agent.Machine
+  alias Nest.Agents.Agent.Machine.Phase
   alias Nest.Agents.Agent.TmpSpace
   alias Nest.Agents.AgentTestHelpers
   alias Nest.LLM.MockClient
@@ -216,9 +217,20 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
       # agent was merely waiting for a background task.)
       queued_owing = Machine.owe_replies(state_at(:executing_tools, ctx: queued_ctx), ["peer"])
 
-      {:ok, actions, _next} =
+      {:ok, actions, next} =
         Machine.step(queued_owing, {:tool_results, queued_owing.work.worker_ref, [wait]})
 
+      # The exact list is the assertion: the queued message's turn is started by
+      # the drain, no `{:finalize, …}` runs, and no reminder is injected — the
+      # turn is not ending, so there is nothing for the gate to decide.
+      assert Enum.map(actions, &action_tag/1) == [
+               :append,
+               :record_file_access,
+               :append,
+               :drain_inbox
+             ]
+
+      assert next.phase == :generating
       refute Enum.any?(actions, &match?({:give_up_replies, _}, &1))
 
       resting_owing = Machine.owe_replies(state_at(:executing_tools, ctx: ctx), ["peer"])
@@ -242,6 +254,30 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
       assert {:append, {:user, reminder}} = Enum.at(actions, 3)
       assert Enum.map_join(reminder.parts, "", & &1.text) =~ ~s(agent "peer")
       assert next.phase == :generating
+
+      # The turn registered a watch, so it is not finished however it ends: the
+      # marker rides the turn and makes its end `{:finalize, :waiting}` rather
+      # than `{:finalize, :clean}` — a tree parent is not told this child
+      # completed, because the answer it will produce comes after the watch
+      # fires.
+      assert next.work.awaiting_watch
+      assert Phase.finalize_tag(next) == {:finalize, :waiting}
+
+      # ...and that is what the final reply on the reminded turn emits: the
+      # dispatch and its worker are the real turn's, so this is the end the
+      # executor would run.
+      {:ok, _dispatch, dispatched} = Machine.step(next, :iterate)
+      ref = make_ref()
+      {:ok, _started, running} = Machine.step(dispatched, {:worker_started, ref, self(), :http})
+      {:ok, final, done} = Machine.step(running, {:http_ok, ref, response(text: "Answered.")})
+
+      assert {:finalize, :waiting} in final
+      refute {:finalize, :clean} in final
+
+      # The marker dies with the turn: the resting funnel clears it, so the next
+      # turn cannot inherit "I am still waiting" from a turn that ended.
+      refute done.work.awaiting_watch
+      assert Phase.finalize_tag(done) == {:finalize, :clean}
 
       # One reminder per debt (the gate's rule): with it spent, the same rest is
       # the end of the turn again and the funnel gives the debt up with it.
