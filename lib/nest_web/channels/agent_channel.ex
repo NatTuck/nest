@@ -167,10 +167,12 @@ defmodule NestWeb.AgentChannel do
       "charsStart" => delta.chars_start,
       "charsEnd" => delta.chars_end,
       "partType" => delta.part_type,
-      # Tool-use fields; only present on `part_type:
-      # :tool_use_start` / `:tool_use_delta`. Omitted
-      # otherwise so the wire payload stays minimal for the
-      # hot text/thinking path.
+      # Tool-use fields. They are always on the frame — the
+      # client switches on `partType`, and a stable key set is
+      # one fewer thing for it to branch on — but they are
+      # `null` outside `part_type: :tool_use_start` /
+      # `:tool_use_delta`, so the hot text/thinking path
+      # carries no tool data.
       "toolCallId" => delta[:tool_call_id],
       "toolCallName" => delta[:tool_call_name],
       "toolCallBlockIndex" => delta[:tool_call_block_index]
