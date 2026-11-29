@@ -7,11 +7,11 @@ This document specifies the wire format for real-time communication between the 
 - **Indexed Conversation**: Messages are assigned sequential `index` values.
 - **PubSub-Driven**: The channel acts as a gateway; the `Agent` GenServer broadcasts events to a PubSub topic, which the channel then pushes to all connected clients.
 - **State Mirroring**: The backend maintains a `partial` accumulator (mirror) to allow clients to reconstruct the in-flight response during reconnection or multi-client synchronization.
-- **Strict Flow Control**: The server rejects incoming messages while the agent is "Busy" (streaming or executing tools) or "Frozen" (compaction/overflow/model missing).
+- **Strict Flow Control**: A busy agent — `streaming`, `executing_tools` or `compacting` — **queues** an incoming human message and delivers it at its next turn boundary, so a send is never rejected for being early. Only the blocked statuses (`needs_repair`, `model_missing`, `context_overflow`, `compaction_failed`, `compaction_loop_detected`) refuse a message, with `agent_status_<status>`.
 
 ## Channel Topic
 
-`agent:{agent_name}` — e.g., `agent:clever-raven`
+`agent:{space_id}:{name}` — e.g., `agent:12:clever-raven`. The space id is part of the topic because an agent name is unique per space, not globally.
 
 ---
 
@@ -27,10 +27,6 @@ Sent automatically upon a successful channel join.
   "model": {"name": "gpt-4o", "provider": "openai"},
   "vocation": {"id": "...", "name": "Developer"},
   "messageCount": 12,
-  "history": [
-    {"role": "system", "content": "...", "index": 0},
-    {"role": "user", "content": "...", "index": 1}
-  ],
   "status": "idle",
   "partial": {
     "index": 13,
@@ -106,15 +102,15 @@ Sent when a request fails or the agent encounters a critical error.
 ```
 
 ### `chat:compaction`
-Sent when the conversation has been automatically compacted to fit the context window.
+Sent when the conversation has been compacted to fit the context window.
 
 **Payload Example:**
 ```json
 {
-  "marker": {"index": 5, "role": "compaction", "content": "Messages archived..."},
-  "archived": [ ... ]
+  "marker": {"index": 5, "role": "compaction", "content": "Messages archived..."}
 }
 ```
+*   The marker only: the archived messages are fetched on demand (`chat:history`), not shipped with the frame.
 
 ### `chat:compaction-loop`
 Sent when a compaction loop is detected (repeated compaction without progress).
@@ -122,7 +118,9 @@ Sent when a compaction loop is detected (repeated compaction without progress).
 **Payload Example:**
 ```json
 {
-  "message": "Compaction loop detected. Please adjust your prompt or model."
+  "content": "Compaction loop detected. Please adjust your prompt or model.",
+  "attempt_count": 3,
+  "max_attempts": 3
 }
 ```
 
@@ -137,9 +135,10 @@ General purpose notifications (e.g., system alerts).
 Sends a user message to the agent.
 **Payload:** `{"content": "Hello!", "mode": "build"}` (mode is optional).
 **Responses:**
-- `{:ok, %{}}`: Message accepted.
-- `{:error, %{"reason" => "agent_busy"}}`: Agent is currently streaming or executing tools.
-- `{:error, %{"reason" => "agent_status_..."}}`: Agent is frozen (e.g., `agent_status_context_overflow`).
+- `{:ok, %{}}`: The message was accepted. While the agent is busy (`streaming`, `executing_tools`, `compacting`) it is **queued** rather than started, and the row appears when it is delivered at the turn boundary.
+- `{:error, %{"reason" => "agent_status_<status>"}}`: The agent is in a blocked status (e.g. `agent_status_context_overflow`, `agent_status_needs_repair`).
+- `{:error, %{"reason" => "agent_not_found"}}` / `{"reason" => "agent_archived"}`: The agent is not in the registry, or its row is out of service.
+- `{:error, %{"reason" => "invalid_content"}}`: The payload's `content` is missing or not a string.
 
 ### `change_model`
 Updates the agent's model configuration.
@@ -166,13 +165,16 @@ Requests missing messages after a reconnection.
 Manual trigger to retry a failed compaction.
 **Payload:** `{}`
 
-### `chat:compact`
-Manually compact the conversation now (the `/compact [focus]` slash command). Only valid while the agent is `idle`.
-**Payload:** `{}` or `{"focus": "keep the API decisions"}`. `focus` is optional operator guidance for the summary (what it should preserve). The key is omitted when the command has no args; `nil` and `""` are treated as no guidance.
+### `chat:command`
+A slash command: a draft whose trimmed text starts with `/`. The client sends the text verbatim and the server owns the command set (`Nest.Agents.Commands`), so the parse and every refusal happen here — an unknown name is never sent to the model as chat.
+**Payload:** `{"text": "/compact [focus]"}`. `focus` is optional operator guidance for the summary (what it should preserve); `/compact` alone is the same request as no guidance.
 **Responses:**
-- `{:ok, %{}}`: The compaction **request was accepted** — the agent was `idle` and staged the turn. It does **not** mean the compaction succeeded or committed: a staging failure (e.g. the system prompt is oversized) arrives asynchronously as a `chat:error` broadcast, and progress is reported by the existing `chat:status` (`compacting` → `idle`) and the `chat:compaction` marker.
-- `{:error, %{"reason" => "agent_status_<status>"}}`: Agent is not idle (e.g. `agent_status_compacting`, `agent_status_streaming`).
-- `{:error, %{"reason" => "agent_not_found"}}`: Agent is not in the registry.
+- `{:ok, %{}}`: The command was accepted. For `/compact` this means the compaction **request was staged** — the agent was `idle` — and not that it succeeded or committed: a staging failure (e.g. the system prompt is oversized) arrives asynchronously as a `chat:error` broadcast, and progress is reported by the existing `chat:status` (`compacting` → `idle`) and the `chat:compaction` marker.
+- `{:error, %{"reason" => "unknown_command", "command" => name}}`: No such command. The name is on the wire because the banner quotes it back.
+- `{:error, %{"reason" => "empty_command"}}`: The text is a bare `/` (no command name).
+- `{:error, %{"reason" => "invalid_command"}}`: The payload's `text` is missing or not a string.
+- `{:error, %{"reason" => "agent_status_<status>"}}`: The command exists but cannot run now (e.g. `agent_status_compacting`, `agent_status_streaming`).
+- `{:error, %{"reason" => "agent_not_found"}}` / `{"reason" => "agent_archived"}`: The agent is not in the registry, or its row is out of service.
 
 ### `chat:loop-detected-ok`
 Acknowledges a compaction loop and resets agent status to `:idle`.
@@ -184,11 +186,12 @@ Acknowledges a compaction loop and resets agent status to `:idle`.
 
 | Status | Meaning | UI Behavior |
 |---|---|---|
-| `idle` | Ready for input | Input enabled |
-| `streaming` | LLM is generating text | Input disabled, show typing indicator |
-| `executing_tools` | Tools are running | Input disabled, show tool activity |
-| `compacting` | Reducing context size | Input disabled, show compaction spinner |
-| `compaction_failed` | Compaction error | Input disabled, show Retry button |
-| `compaction_loop_detected` | Infinite compaction loop | Input disabled, show OK button |
-| `context_overflow` | Prompt too large for model | Input disabled, show error banner |
-| `model_missing` | Configured model unavailable | Input disabled, show model picker |
+| `idle` | Ready for input | Composer enabled |
+| `streaming` | LLM is generating text | Composer enabled: a send is queued for the next turn boundary, and Stop is offered |
+| `executing_tools` | Tools are running | Composer enabled: a send is queued for the next turn boundary, and Stop is offered |
+| `compacting` | Reducing context size | Composer enabled: a send is queued until the compaction finishes |
+| `compaction_failed` | Compaction error | Composer replaced by the status banner (Retry) |
+| `compaction_loop_detected` | Infinite compaction loop | Composer replaced by the status banner (OK) |
+| `context_overflow` | Prompt too large for model | Composer replaced by the status banner |
+| `model_missing` | Configured model unavailable | Composer replaced by the status banner (model picker) |
+| `needs_repair` | Active sequence has wire violations | Composer replaced by the status banner (repair command) |

@@ -4715,18 +4715,16 @@ describe("channels", () => {
       assert.notStrictEqual(cache.waitingForResponse, true);
     });
 
-    it("calls onOk only when the server accepted the command", async () => {
+    it("reports the server's verdict, and never reads a refusal as an accept", async () => {
       await joinedAgent();
 
       let okCalled = 0;
-      let errors = 0;
+      const refusals = [];
       const callbacks = {
         onOk: () => {
           okCalled += 1;
         },
-        onError: () => {
-          errors += 1;
-        },
+        onError: (err) => refusals.push(err),
       };
 
       sendCommand("agent-1", "/compact", callbacks);
@@ -4734,43 +4732,36 @@ describe("channels", () => {
         assert.strictEqual(okCalled, 1);
       });
 
-      // A refusal is not an acceptance — the caller's draft has to survive it.
-      setNextPushResult("agent:1:agent-1", "chat:command", {
-        error: { reason: "unknown_command", command: "nope" },
-      });
-      sendCommand("agent-1", "/nope", callbacks);
-
-      await vi.waitFor(() => {
-        assert.strictEqual(errors, 1);
-      });
-      assert.strictEqual(okCalled, 1);
-    });
-
-    it("reports the server's refusal, and a lost reply, to onError", async () => {
-      await joinedAgent();
-
-      const refusals = [];
-      const onError = (err) => refusals.push(err);
-
+      // A refusal is not an acceptance — the caller's draft has to survive it —
+      // and the reason is the server's, passed through untouched.
       setNextPushResult("agent:1:agent-1", "chat:command", {
         error: { reason: "agent_status_compacting" },
       });
-      sendCommand("agent-1", "/compact", { onError });
+      sendCommand("agent-1", "/compact", callbacks);
 
       await vi.waitFor(() => {
         assert.strictEqual(refusals.length, 1);
       });
       assert.strictEqual(refusals[0].reason, "agent_status_compacting");
+      assert.strictEqual(okCalled, 1);
+    });
+
+    it("reports a lost reply as a timeout, not as a success", async () => {
+      await joinedAgent();
+
+      const refusals = [];
 
       // A push with no reply at all must not look like a success: the caller
       // clears the draft only on `onOk`, so silence has to be an error.
       setNextPushResult("agent:1:agent-1", "chat:command", { timeout: true });
-      sendCommand("agent-1", "/compact", { onError });
+      sendCommand("agent-1", "/compact", {
+        onError: (err) => refusals.push(err),
+      });
 
       await vi.waitFor(() => {
-        assert.strictEqual(refusals.length, 2);
+        assert.strictEqual(refusals.length, 1);
       });
-      assert.strictEqual(refusals[1].reason, "command_timeout");
+      assert.strictEqual(refusals[0].reason, "command_timeout");
     });
   });
 

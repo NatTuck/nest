@@ -91,6 +91,9 @@ export function SpaceFeed({ space, blueprint, spaceAgents }) {
   const draftKey = spaceDraftKey(space.id);
   const inputValue = useStore((state) => state.drafts[draftKey] ?? "");
   const setDraft = useStore((state) => state.setDraft);
+  const clearDraftIfUnchanged = useStore(
+    (state) => state.clearDraftIfUnchanged,
+  );
   const setInputValue = useCallback(
     (value) => setDraft(draftKey, value),
     [setDraft, draftKey],
@@ -172,15 +175,11 @@ export function SpaceFeed({ space, blueprint, spaceAgents }) {
       recipient,
       content,
       mode,
-      () => {
-        // Cleared only once the server has the note, and only while it is
-        // still the note this send consumed — a refusal (a `/…` note is
-        // refused: the feed has no command plane) must not eat what the user
-        // typed.
-        if (useStore.getState().drafts[draftKey] === inputValue) {
-          setInputValue("");
-        }
-      },
+      // Cleared only once the server has the note, and only while the box
+      // still holds what was sent — a refusal (a `/…` note is refused: the
+      // feed has no command plane) must not eat what the user typed. The
+      // argument is the draft as it stood, not the trimmed note.
+      () => clearDraftIfUnchanged(draftKey, inputValue),
       (err) => {
         setSendError(errorText(err, "Could not send the note."));
       },

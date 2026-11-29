@@ -58,13 +58,26 @@ function useDrafts() {
   return mockDrafts;
 }
 vi.mock("../store", () => {
+  // The real action clears the box only when the draft still holds what was
+  // sent; the rule itself is tested in `store/index.test.js`. Here it is a spy,
+  // so the page tests assert *that the page asks for the clear*, and when.
+  const clearDraftIfUnchanged = vi.fn();
   const useStore = (selector) => {
     const drafts = useDrafts();
-    return selector({ ...mockState, drafts, setDraft });
+    return selector({
+      ...mockState,
+      drafts,
+      setDraft,
+      clearDraftIfUnchanged,
+    });
   };
-  // Event handlers read the store directly, as the real one allows — the
-  // composer's clear-on-accept compares the live draft with the one it sent.
-  useStore.getState = () => ({ ...mockState, drafts: mockDrafts, setDraft });
+  // Event handlers read the store directly, as the real one allows.
+  useStore.getState = () => ({
+    ...mockState,
+    drafts: mockDrafts,
+    setDraft,
+    clearDraftIfUnchanged,
+  });
   return { useStore };
 });
 
@@ -79,6 +92,7 @@ vi.mock("../hooks/useScrollToBottom", () => ({
 }));
 
 import { SpaceFeed } from "./SpaceFeed";
+import { useStore } from "../store";
 
 const SPACE = {
   id: 1,
@@ -162,6 +176,7 @@ beforeEach(() => {
   // that answer — so the default mock has to answer too, or every send test
   // would be exercising a path the server never has.
   mocks.sendSpaceNote.mockImplementation((...args) => args[4]?.());
+  useStore.getState().clearDraftIfUnchanged.mockClear();
   mocks.dismissSpaceQueries.mockReset();
   mocks.editSpace.mockReset();
   mocks.cancelEditSpace.mockReset();
@@ -707,9 +722,15 @@ describe("SpaceFeed", () => {
       "plan",
     ]);
 
-    // The input is cleared on send, like the agent page's composer — once the
-    // server has the note.
-    expect(screen.getByLabelText("Message")).toHaveValue("");
+    // The box is cleared once the server has the note, by the store action
+    // that only clears a draft still holding what was sent — the rule lives in
+    // `store/index.test.js`; this is the page asking for it. The argument is
+    // the draft as it stood (untrimmed): the note is sent trimmed, but the box
+    // is compared to what it held.
+    expect(useStore.getState().clearDraftIfUnchanged).toHaveBeenCalledWith(
+      "space:1",
+      "  what is the status?  ",
+    );
   });
 
   it("keeps the note when the server refuses it", () => {
@@ -731,6 +752,8 @@ describe("SpaceFeed", () => {
     expect(
       screen.getByText("Slash commands run on the agent's page."),
     ).toBeInTheDocument();
+    // The page asked for no clear, so the box still holds the note.
+    expect(useStore.getState().clearDraftIfUnchanged).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Message")).toHaveValue(
       "/compact keep the goals",
     );

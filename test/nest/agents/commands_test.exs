@@ -41,6 +41,17 @@ defmodule Nest.Agents.CommandsTest do
     assert Commands.parse("") == {:error, :not_a_command}
   end
 
+  test "a command is text that starts with the marker, known name or not" do
+    # The composer routes on this predicate, so it must not depend on the name:
+    # `/` and `/nonsense` are commands (and are refused by the control plane),
+    # while plain text is not.
+    assert Commands.command?("/compact")
+    assert Commands.command?("  /nonsense with args")
+    assert Commands.command?("/")
+    refute Commands.command?("hello")
+    refute Commands.command?("")
+  end
+
   test "dispatches a known name to the agent, and refuses an unknown one" do
     test_pid = self()
 

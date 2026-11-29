@@ -23,6 +23,18 @@ defmodule Nest.Agents.Commands do
   alias Nest.Agents
 
   @doc """
+  Whether `text` is a command at all: the one predicate the composer's routing
+  rule and `parse/1` share.
+
+  A draft that starts with `/` is a command even when the name is unknown or
+  missing — that is what makes an unknown command the control plane's refusal
+  rather than a chat message. So this is the marker's presence, not a lookup:
+  `"/"` and `"/nonsense"` are commands, `"hello"` is not.
+  """
+  @spec command?(String.t()) :: boolean()
+  def command?(text) when is_binary(text), do: match?({:ok, _}, strip_marker(text))
+
+  @doc """
   Parse a command's text into its name and arguments.
 
   The name is the token after the `/` up to the first whitespace; the arguments
@@ -36,9 +48,9 @@ defmodule Nest.Agents.Commands do
   """
   @spec parse(String.t()) :: {:ok, String.t(), String.t()} | {:error, :empty | :not_a_command}
   def parse(text) when is_binary(text) do
-    case String.trim_leading(text) do
-      "/" <> rest -> parse_token(rest)
-      _not_a_command -> {:error, :not_a_command}
+    case strip_marker(text) do
+      {:ok, rest} -> parse_token(rest)
+      :error -> {:error, :not_a_command}
     end
   end
 
@@ -61,6 +73,16 @@ defmodule Nest.Agents.Commands do
   # arguments is the same request as an omitted focus.
   defp focus(""), do: nil
   defp focus(args), do: args
+
+  # The one place the marker is recognised: a `/` at the start of the trimmed
+  # text. `command?/1` and `parse/1` both read it from here, so the routing rule
+  # and the parser cannot disagree about what a command is.
+  defp strip_marker(text) do
+    case String.trim_leading(text) do
+      "/" <> rest -> {:ok, rest}
+      _not_a_command -> :error
+    end
+  end
 
   defp parse_token(rest) do
     case String.split(rest, ~r/\s/, parts: 2) do

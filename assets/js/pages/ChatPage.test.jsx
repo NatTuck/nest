@@ -45,6 +45,11 @@ let mockPanes = {};
 vi.mock("../store", () => {
   const actions = {
     setDraft,
+    // The real action clears the box only when the draft still holds what was
+    // sent; the rule itself is tested in `store/index.test.js`. Here it is a
+    // spy, so a page test asserts *that the page asks for the clear* and with
+    // which text — the page's own job.
+    clearDraftIfUnchanged: vi.fn(),
     clearAgentError: (id) => {
       const cache = mockAgentsCache[id];
       if (!cache) return;
@@ -70,6 +75,7 @@ vi.mock("../store", () => {
       panes: mockPanes,
       drafts,
       setDraft: actions.setDraft,
+      clearDraftIfUnchanged: actions.clearDraftIfUnchanged,
     });
   };
   useStore.getState = () => ({
@@ -164,6 +170,7 @@ vi.mock("../components/EditAgentDialog", () => ({
 }));
 
 import { ChatPage } from "./ChatPage";
+import { useStore } from "../store";
 import { stubDesktopQuery } from "../test/match_media";
 
 // The same page, but with a `navigate` the test can call: the route keeps
@@ -2441,6 +2448,7 @@ describe("ChatPage slash commands", () => {
     mockAgentsCache = {};
     sendMessage.mockClear();
     sendCommand.mockClear();
+    useStore.getState().clearDraftIfUnchanged.mockClear();
   });
 
   function renderAgent(agentState) {
@@ -2505,25 +2513,15 @@ describe("ChatPage slash commands", () => {
     submit("/compact");
 
     // Nothing is cleared optimistically: until the server answers, the draft
-    // is the only copy of what the user asked for.
+    // is the only copy of what the user asked for. (The action clears only a
+    // draft that still holds the sent text — `store/index.test.js`.)
     expect(screen.getByLabelText("Message").value).toBe("/compact");
+    const clear = useStore.getState().clearDraftIfUnchanged;
+    expect(clear).not.toHaveBeenCalled();
 
     act(() => lastCallbacks().onOk());
 
-    expect(screen.getByLabelText("Message").value).toBe("");
-  });
-
-  it("keeps a draft the user has typed into since sending", () => {
-    renderAgent("idle");
-    const textarea = submit("/compact");
-
-    // The round trip is short but not instantaneous, and text typed during it
-    // is the user's — not the command's — so accepting the command must not
-    // wipe it.
-    fireEvent.change(textarea, { target: { value: "/compact keep typing" } });
-    act(() => lastCallbacks().onOk());
-
-    expect(screen.getByLabelText("Message").value).toBe("/compact keep typing");
+    expect(clear).toHaveBeenCalledWith("test-agent", "/compact");
   });
 
   it("surfaces the server's refusal and keeps the draft", () => {

@@ -84,6 +84,9 @@ export function ChatPage() {
   // the next agent — and would be gone after a visit to another page.
   const inputValue = useStore((state) => state.drafts[name] ?? "");
   const setDraft = useStore((state) => state.setDraft);
+  const clearDraftIfUnchanged = useStore(
+    (state) => state.clearDraftIfUnchanged,
+  );
   const setInputValue = useCallback(
     (value) => setDraft(name, value),
     [setDraft, name],
@@ -382,18 +385,12 @@ export function ChatPage() {
     // message would hand the model an instruction it cannot run.
     //
     // The draft survives a refusal, so it is cleared only once the server has
-    // accepted the command.
+    // accepted the command — and only while it still holds what was sent.
     if (text.startsWith("/")) {
       setSendError(null);
 
       sendCommand(name, text, {
-        onOk: () => {
-          // The user may have started typing again while the round trip ran;
-          // clear only the draft this command consumed.
-          if (useStore.getState().drafts[name] === inputValue) {
-            setInputValue("");
-          }
-        },
+        onOk: () => clearDraftIfUnchanged(name, inputValue),
         onError: (err) => {
           setSendError(errorText(err, "Failed to run the command"));
         },
