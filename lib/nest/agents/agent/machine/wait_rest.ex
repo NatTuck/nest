@@ -42,7 +42,9 @@ defmodule Nest.Agents.Agent.Machine.WaitRest do
 
   The gate's own budget bounds it: once the reminder is spent, this rest is the
   end of the turn and `Phase.rest/4` gives the debt up as it does at every other
-  terminal site.
+  terminal site. A reminded turn instead ends the ordinary way, so its
+  `{:finalize, _}` is `:clean`: the `:waiting` marker above is this branch's
+  alone, and a tree parent hears the child finish at that later turn end.
   """
 
   alias Nest.Agents.Agent.Machine
@@ -88,10 +90,13 @@ defmodule Nest.Agents.Agent.Machine.WaitRest do
     case ReplyReminder.decision(machine, machine.work.ctx.messages ++ appended) do
       {:remind, text, machine} ->
         # The reminder is a synthetic user message appended after the
-        # acknowledgement, so the wire alternates; the phase is entered as
-        # `:generating` exactly as the gate's other site does it, because
-        # entering `:idle` would broadcast the transient idle #15 exists to
-        # prevent — and an idle peer is by construction one with no debt.
+        # acknowledgement, so the wire alternates; the phase is (re-)asserted as
+        # `:generating`, as the gate's other sites do it, because entering
+        # `:idle` would broadcast the transient idle #15 exists to prevent —
+        # and an idle peer is by construction one with no debt. Re-asserting it
+        # also keeps `step/2` from depending on `tool_results/2` having entered
+        # the phase: `:iterate` is a no-op in `:idle`, so a caller that did not
+        # would leave the reminder appended and the debt never discharged.
         reminder = ContextReminder.build_user_notice(text, machine.work.ctx.mode)
         machine = Phase.enter(machine, :chat, :generating, :http)
         {:ok, actions ++ [{:append, reminder}, :iterate], machine}

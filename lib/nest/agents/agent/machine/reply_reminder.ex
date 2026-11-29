@@ -12,13 +12,13 @@ defmodule Nest.Agents.Agent.Machine.ReplyReminder do
       content budget;
     * `Machine.Compaction.resume/1` — a reply carried across a compaction, which
       the commit put in the active segment;
-    * `Machine.Transitions`' wait rest (`wait_rest/2`) — a wait tool's batch ends
-      the turn, but the agent has registered a watch and will be woken, so that
-      rest is not the end of its work: it is the one rest where an owed answer
-      used to be given up about an agent that was merely waiting for a
-      background task.
+    * `Machine.WaitRest.step/2` — the wait rest: a wait tool's batch ends the
+      turn, but the agent has registered a watch and will be woken, so that rest
+      is not the end of its work. It is the one rest where an owed answer used
+      to be given up about an agent that was merely waiting for a background
+      task.
 
-  Both do the same two things with the answer: remind (append the reminder and
+  Each does the same two things with the answer: remind (append the reminder and
   continue the turn) or rest. `:settle` is not a decision to drop the debt — the
   rest it leads to is the funnel's, and the funnel gives it up.
 
