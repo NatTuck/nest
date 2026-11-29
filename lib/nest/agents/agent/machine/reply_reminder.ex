@@ -5,13 +5,18 @@ defmodule Nest.Agents.Agent.Machine.ReplyReminder do
 
   A turn cannot end while the agent owes a peer an answer, so the runtime either
   keeps the turn alive with one reminder or rests and gives the debt up
-  (`Machine.GiveUp`, through the resting funnel). Two sites would otherwise rest
-  with the debt standing, and both ask this module:
+  (`Machine.GiveUp`, through the resting funnel). Three sites would otherwise
+  rest with the debt standing, and all three ask this module:
 
     * `Machine.Response.finalize_or_defer/4` — a final reply that fits the
       content budget;
     * `Machine.Compaction.resume/1` — a reply carried across a compaction, which
-      the commit put in the active segment.
+      the commit put in the active segment;
+    * `Machine.Transitions`' wait rest (`wait_rest/2`) — a wait tool's batch ends
+      the turn, but the agent has registered a watch and will be woken, so that
+      rest is not the end of its work: it is the one rest where an owed answer
+      used to be given up about an agent that was merely waiting for a
+      background task.
 
   Both do the same two things with the answer: remind (append the reminder and
   continue the turn) or rest. `:settle` is not a decision to drop the debt — the

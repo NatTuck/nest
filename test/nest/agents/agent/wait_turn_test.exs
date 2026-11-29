@@ -9,6 +9,10 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
 
     * it rests the turn in `:idle` instead of iterating — no further LLM
       request is made — while an ordinary tool batch still iterates;
+    * a reply the agent owes a peer is *reminded* before that rest, not given up
+      with it: the agent registered a watch and will be woken, so the rest is not
+      the end of its work — the give-up is the resting funnel's rule for a turn
+      that is over, and it applies here only once the gate's reminder is spent;
     * it appends the result and the synthetic acknowledgement in an order that
       leaves the wire valid (the result is a wire-`user` message, so an idle
       agent would otherwise rest on a user role);
@@ -29,6 +33,7 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
   import Nest.Agents.AgentTurnTestHelpers
   import Nest.TestSupport.MachineTestHelpers
 
+  alias Nest.Accounts
   alias Nest.Agents.Agent
   alias Nest.Agents.Agent.Machine
   alias Nest.Agents.Agent.TmpSpace
@@ -39,6 +44,8 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
   alias Nest.Messages.MessageList
   alias Nest.Messages.Part
   alias Nest.Messages.ToolResult
+  alias Nest.Messages.User
+  alias Nest.Notes
   alias Nest.Sandbox.Mounts
   alias Nest.Sandbox.ShellJobs
   alias Nest.Tools.ShellCmd
@@ -200,9 +207,13 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
       # compaction, `:cannot_compact` blocks) a *continuing* turn: the agent is
       # still working and may still answer.
       #
-      # The contrast is the rest branch on the same setup with an empty queue:
-      # there the resting funnel gives the debt up with the turn, which is its
-      # rule for every rest (`Machine.Phase.rest/4`).
+      # The contrast is the rest branch on the same setup with an empty queue.
+      # A wait rest is not the end of the agent's work — it registered a watch
+      # and the event will wake it — so the reply gate runs here too: an agent
+      # that owes a peer an answer is reminded, the turn continues, and the
+      # debt is not given up. (Before the gate reached this seam, the funnel
+      # gave it up with the rest, so a peer was told "did not reply" while the
+      # agent was merely waiting for a background task.)
       queued_owing = Machine.owe_replies(state_at(:executing_tools, ctx: queued_ctx), ["peer"])
 
       {:ok, actions, _next} =
@@ -212,8 +223,32 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
 
       resting_owing = Machine.owe_replies(state_at(:executing_tools, ctx: ctx), ["peer"])
 
-      {:ok, actions, _next} =
+      {:ok, actions, next} =
         Machine.step(resting_owing, {:tool_results, resting_owing.work.worker_ref, [wait]})
+
+      refute Enum.any?(actions, &match?({:give_up_replies, _}, &1))
+
+      # The reminder rides after the result and its acknowledgement, and the
+      # turn continues in `:generating` with no `{:finalize, …}`: the turn is
+      # not over, so nothing is finalized and the wait's own wake still comes.
+      assert Enum.map(actions, &action_tag/1) == [
+               :append,
+               :record_file_access,
+               :append,
+               :append,
+               :iterate
+             ]
+
+      assert {:append, {:user, reminder}} = Enum.at(actions, 3)
+      assert Enum.map_join(reminder.parts, "", & &1.text) =~ ~s(agent "peer")
+      assert next.phase == :generating
+
+      # One reminder per debt (the gate's rule): with it spent, the same rest is
+      # the end of the turn again and the funnel gives the debt up with it.
+      spent = Machine.count_reminders(resting_owing, ["peer"])
+
+      {:ok, actions, _next} =
+        Machine.step(spent, {:tool_results, spent.work.worker_ref, [wait]})
 
       assert {:give_up_replies, :waiting} in actions
 
@@ -285,6 +320,57 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
 
       # No further request was made: the queued response is untouched.
       assert MockClient.take_pending(pid) == [{:text, "this must never be requested"}]
+    end
+
+    test "a reply the agent owes is reminded before the rest, not given up with it", %{
+      pid: pid,
+      name: name,
+      space_id: space_id
+    } do
+      stub_listing(pid, [[agent(name, :idle), agent("bob", :streaming)]])
+
+      # The turn's first request asks to wait on a background task...
+      MockClient.set_tool_response(%{
+        text: "waiting",
+        tool_calls: [wait_tool_call("w1", %{"names" => ["bob"]})]
+      })
+
+      # ...and this is the response the *reminded* turn's request consumes. If
+      # the wait rest ends the turn (the bug), nothing ever asks for it.
+      MockClient.set_response("Understood.")
+
+      # The debtor is a human, so the give-up's notice is a `user_notes` row and
+      # that row needs the account to exist (`Notes.human?/1`): creating it here
+      # is what makes the refusal below impossible, rather than hiding one.
+      {:ok, _user, _role} =
+        Accounts.create_user(%{username: "nat", password: "password1234"}, "wait-turn")
+
+      # A query delivered into that turn is a reply the agent owes `@nat`
+      # (issue #31). The wait's rest must not hand the debt to the give-up: the
+      # agent is merely waiting, and it will be woken.
+      {:ok, :delivered} = Agent.deliver_internal(pid, "@nat", "what is the answer?", :query)
+
+      await_idle(pid)
+
+      # The reminder names the debtor, and the turn went on to make another
+      # request — so the rest neither ended the turn nor gave the debt up.
+      assert Enum.any?(messages(pid), fn
+               {:user, %User{parts: parts}} ->
+                 Enum.map_join(parts, "", & &1.text) =~
+                   "You have not answered user @nat yet"
+
+               _other ->
+                 false
+             end)
+
+      assert MockClient.take_pending(pid) == []
+
+      # Only after the reminder was spent did the runtime give the answer up, and
+      # the requester hears it as the runtime's own words.
+      assert Enum.any?(
+               Notes.list_for(space_id, {:user, "nat"}),
+               &(&1.content =~ "did not reply")
+             )
     end
 
     test "a message queued before the batch starts is delivered, not stranded", %{
