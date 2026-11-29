@@ -2,7 +2,7 @@ defmodule NestWeb.AgentChannelChatTest do
   @moduledoc """
   AgentChannel chat handling tests: `chat:sync`, `chat:status`, the
   `chat:error` event, the `chat:message` status dispositions, and the
-  `chat:retry-compaction` / `chat:compact` control handlers.
+  `chat:retry-compaction` / `chat:command` control handlers.
   """
   use NestWeb.ChannelCase, async: true
   alias Nest.Agents.Agent.Machine
@@ -355,7 +355,7 @@ defmodule NestWeb.AgentChannelChatTest do
     end
   end
 
-  describe "handle_in(chat:compact)" do
+  describe "handle_in(chat:command)" do
     test "stages a compaction for an idle agent and forwards the focus", %{
       socket: socket,
       agent_id: id,
@@ -373,7 +373,7 @@ defmodule NestWeb.AgentChannelChatTest do
 
       log =
         capture_log(fn ->
-          ref = push(socket, "chat:compact", %{"focus" => "keep the API decisions"})
+          ref = push(socket, "chat:command", %{"text" => "/compact keep the API decisions"})
 
           assert_reply ref, :ok, %{}
 
@@ -383,9 +383,9 @@ defmodule NestWeb.AgentChannelChatTest do
 
       assert log =~ "Compaction failed"
 
-      # The channel read `payload["focus"]` and threaded it through
-      # `Agents.compact/3` → `Agent.compact/2` onto the machine's working
-      # set synchronously (before the reply).
+      # `Nest.Agents.Commands` parsed the text and threaded its arguments
+      # through `Agents.compact/3` → `Agent.compact/2` onto the machine's
+      # working set synchronously (before the reply).
       assert Nest.Agents.Agent.get_work(agent_pid, 1_000).focus == "keep the API decisions"
 
       # Retrying re-renders the same focus; the compactor completes
@@ -405,7 +405,7 @@ defmodule NestWeb.AgentChannelChatTest do
 
       force_status(agent_pid, :compacting)
 
-      ref = push(socket, "chat:compact", %{})
+      ref = push(socket, "chat:command", %{"text" => "/compact"})
 
       assert_reply ref, :error, %{"reason" => "agent_status_compacting"}
 
@@ -413,6 +413,31 @@ defmodule NestWeb.AgentChannelChatTest do
       # (there is no real turn). Restore idle so the teardown's
       # zero-in-flight-agents assertion holds.
       force_status(agent_pid, :idle)
+    end
+
+    test "refuses an unknown command and text that is not a command", %{socket: socket} do
+      # The server owns the command set, so an unknown name is a refusal here
+      # rather than a chat message: the name travels back so the banner can
+      # quote it.
+      unknown = push(socket, "chat:command", %{"text" => "/nope with args"})
+      assert_reply unknown, :error, %{"reason" => "unknown_command", "command" => "nope"}
+
+      # A bare `/` has no name to dispatch. `/ <args>` is the same: whitespace
+      # after the slash is not a command name.
+      empty = push(socket, "chat:command", %{"text" => "  /  "})
+      assert_reply empty, :error, %{"reason" => "empty_command"}
+
+      # Text that does not start with `/` is a client bug (the composer routes
+      # on the prefix), refused rather than sent as chat.
+      not_a_command = push(socket, "chat:command", %{"text" => "hello"})
+      assert_reply not_a_command, :error, %{"reason" => "invalid_command"}
+
+      # A payload that is not command text at all: no `text`, or a non-string.
+      missing = push(socket, "chat:command", %{})
+      assert_reply missing, :error, %{"reason" => "invalid_command"}
+
+      not_binary = push(socket, "chat:command", %{"text" => 42})
+      assert_reply not_binary, :error, %{"reason" => "invalid_command"}
     end
   end
 end

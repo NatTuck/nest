@@ -200,9 +200,15 @@ defmodule NestWeb.LobbyChannel.SpaceFeed do
   # A blank note is not a note, and a mode this build does not know must not
   # reach the agent: `Nest.Modes` refuses it in the sandbox, but the message
   # would still claim it. Both are refused before anything is written.
+  #
+  # A note that starts with `/` is refused for the same reason: this page has no
+  # command plane (a command is the agent page's, over the agent channel), and a
+  # `/…` note would be delivered to the agent as prose — the model would then try
+  # to obey a command that never reached the control plane.
   defp validate(content, mode) do
     cond do
       String.trim(content) == "" -> {:error, :blank_content}
+      String.starts_with?(String.trim_leading(content), "/") -> {:error, :commands_are_not_notes}
       is_nil(mode) or Modes.valid?(mode) -> :ok
       true -> {:error, :invalid_mode}
     end

@@ -17,6 +17,7 @@ defmodule NestWeb.AgentChannel do
   alias Nest.Agents
   alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Machine
+  alias Nest.Agents.Commands
   alias Nest.Messages.Message
   alias Nest.Messages.Streaming
   alias Nest.Sandbox.ShellJobs
@@ -411,14 +412,26 @@ defmodule NestWeb.AgentChannel do
     |> Replies.reply_control(socket)
   end
 
-  # Manual `/compact [focus]`: the Agent is the authority on whether a
-  # compaction may start (a non-idle agent reports `agent_status_<status>`).
-  # `focus` is optional operator guidance for the summary; an omitted key,
-  # `nil`, or `""` means no guidance.
+  # A slash command. A draft whose trimmed text starts with `/` is a command, and
+  # the browser forwards it verbatim: it does not decide what a submission means
+  # and it never falls back to sending one as chat text, so the command set, the
+  # parsing and every refusal are here and in `Nest.Agents.Commands`. A refusal
+  # is the control plane's — an unknown name, a bare `/`, a malformed payload or
+  # an agent that is not idle — and `Replies.reply_control/2` spells it.
   @impl true
-  def handle_in("chat:compact", payload, socket) do
-    Agents.compact(socket.assigns.space_id, socket.assigns.name, Replies.optional_focus(payload))
-    |> Replies.reply_control(socket)
+  def handle_in("chat:command", %{"text" => text}, socket) when is_binary(text) do
+    case Commands.parse(text) do
+      {:ok, name, args} ->
+        Commands.run(name, args, {socket.assigns.space_id, socket.assigns.name})
+        |> Replies.reply_control(socket)
+
+      {:error, reason} ->
+        {:reply, {:error, %{"reason" => command_parse_refusal(reason)}}, socket}
+    end
+  end
+
+  def handle_in("chat:command", _payload, socket) do
+    {:reply, {:error, %{"reason" => "invalid_command"}}, socket}
   end
 
   @impl true
@@ -631,6 +644,12 @@ defmodule NestWeb.AgentChannel do
   # markers and other non-indexed entries are ignored).
   defp index_gt?({_, %{index: idx}}, last_index), do: idx > last_index
   defp index_gt?(_, _), do: false
+
+  # A command's text that does not parse. The two spellings are the client's
+  # contract: `empty_command` is a `/` with no name after it (a typo the user can
+  # see and fix), `invalid_command` is a payload that is not command text at all.
+  defp command_parse_refusal(:empty), do: "empty_command"
+  defp command_parse_refusal(:not_a_command), do: "invalid_command"
 
   # Build the partial-message payload if the partial is past
   # the client's last seen index; otherwise return nil.
