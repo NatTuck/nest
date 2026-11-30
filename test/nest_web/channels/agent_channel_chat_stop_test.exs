@@ -10,6 +10,7 @@ defmodule NestWeb.AgentChannelChatStopTest do
 
   import Mimic
 
+  alias Nest.Agents
   alias Nest.LLM.MockClient
 
   setup :verify_on_exit!
@@ -55,6 +56,30 @@ defmodule NestWeb.AgentChannelChatStopTest do
       # The channel survived the `:stopped` ack: it still answers.
       ref_probe = push(socket, "chat:status", %{})
       assert_reply ref_probe, :ok, %{"status" => "idle"}
+    end
+
+    test "spells the agent's refusal the way every control-plane call does", %{
+      socket: socket
+    } do
+      # `Replies.reply_control/2`'s catch-all goes through `chat_message_reason/1`,
+      # so a control-plane call answers `agent_not_found` / `agent_archived`
+      # rather than the atoms' own names — the spelling `chat:message` already
+      # used. `chat:stop` is the call under test; `chat:retry-compaction`,
+      # `chat:loop-detected-ok` and `chat:command` reach the same clause.
+      Mimic.allow(Agents, self(), socket.channel_pid)
+
+      stub(Agents, :stop_chat, fn _space_id, _name, _from -> {:error, :not_found} end)
+
+      ref = push(socket, "chat:stop", %{})
+      assert_reply ref, :error, %{"reason" => "agent_not_found"}
+
+      # Reachable for real, not just through the stub: a socket can be open on
+      # an agent that is archived under it, and `Agents.stop_chat/3` answers
+      # `{:error, :archived}` from the on-demand load.
+      stub(Agents, :stop_chat, fn _space_id, _name, _from -> {:error, :archived} end)
+
+      ref = push(socket, "chat:stop", %{})
+      assert_reply ref, :error, %{"reason" => "agent_archived"}
     end
   end
 end

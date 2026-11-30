@@ -174,6 +174,61 @@ export function describeCreateError(err) {
   }
 }
 
+// The server's status names, said as the state they are. A status this build
+// does not know still gets a sentence: "busy" is true of every one of them.
+const AGENT_STATUS_TEXT = {
+  streaming: "streaming a response",
+  executing_tools: "running tools",
+  compacting: "compacting the conversation",
+  compaction_failed: "waiting for a compaction retry",
+  compaction_loop_detected: "waiting for a compaction loop to be acknowledged",
+  context_overflow: "out of context",
+  needs_repair: "waiting for its messages to be repaired",
+  model_missing: "missing a model",
+};
+
+/**
+ * What the control plane says when it refuses a composed submission: a chat
+ * send, a slash command, or a space-feed note. Returns `null` for any other
+ * reason.
+ *
+ * Nothing here decides anything — these are the reasons the server answers with
+ * (`NestWeb.AgentChannel`, `Nest.Agents.Commands`,
+ * `NestWeb.LobbyChannel.SpaceFeed`), and a sentence is the whole job. The
+ * command reasons matter most: a command that the server refused is *not* a
+ * message, so the wording has to make clear that nothing was sent and the draft
+ * is still there to try again.
+ */
+export function describeSendError(err) {
+  const reason = err?.reason;
+  if (typeof reason !== "string") return null;
+
+  if (reason.startsWith("agent_status_")) {
+    const status = reason.slice("agent_status_".length);
+    const what = AGENT_STATUS_TEXT[status] ?? "busy";
+    return `The agent is ${what} right now — try again when it's idle.`;
+  }
+
+  switch (reason) {
+    case "unknown_command":
+      return err?.command
+        ? `/${err.command} is not a command.`
+        : "That is not a command.";
+    case "empty_command":
+      return "Type a command after the slash.";
+    case "invalid_command":
+      return "That command could not be read.";
+    case "command_timeout":
+      return "No reply from the agent — check the connection and try again.";
+    case "commands_are_not_notes":
+      // The feed has no command plane; a command belongs to the agent page,
+      // where the control plane that owns it is reachable.
+      return "Slash commands run on the agent's page.";
+    default:
+      return null;
+  }
+}
+
 /**
  * Human-readable status label for the agent header status dot.
  */

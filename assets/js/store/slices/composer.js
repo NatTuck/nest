@@ -27,5 +27,22 @@ export function composerSetters(set) {
     setDraft: (key, text) => {
       set((state) => ({ drafts: { ...state.drafts, [key]: text } }));
     },
+
+    /**
+     * Clear `key`'s draft, but only while it still holds `sent` — the text a
+     * send consumed.
+     *
+     * Both composers clear their box only once the server has accepted what
+     * they sent, so this is the one place that rule lives: text typed during
+     * the round trip is the user's, not the sent message's, and it survives.
+     * A draft that has already been cleared (or replaced) is left alone.
+     */
+    clearDraftIfUnchanged: (key, sent) => {
+      set((state) =>
+        state.drafts[key] === sent
+          ? { drafts: { ...state.drafts, [key]: "" } }
+          : state,
+      );
+    },
   };
 }

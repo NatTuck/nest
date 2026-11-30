@@ -30,7 +30,7 @@ defmodule NestWeb.AgentChannelConfigGateTest do
   setup :verify_on_exit!
 
   describe "a config file Nest cannot protect" do
-    # One push per **reply shape**, not per event: `chat:compact` stands for
+    # One push per **reply shape**, not per event: `chat:command` stands for
     # every event that answers through `Replies.reply_control/2` —
     # `chat:retry-compaction`, `chat:stop` and `chat:loop-detected-ok` are the
     # other three, and the shared clause they reach is the one under test.
@@ -60,7 +60,7 @@ defmodule NestWeb.AgentChannelConfigGateTest do
                 {"chat:sync", %{"lastIndex" => -1}},
                 {"chat:api-logs", %{"index" => 0}},
                 {"chat:message", %{"content" => "hi"}},
-                {"chat:compact", %{}},
+                {"chat:command", %{"text" => "/compact"}},
                 {"reload_agent", %{}},
                 {"change_model",
                  %{"model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"}}}

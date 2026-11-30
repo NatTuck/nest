@@ -235,6 +235,18 @@ defmodule NestWeb.LobbyChannelSpaceFeedTest do
 
       assert_reply ref, :error, %{"reason" => "blank_content"}, 500
 
+      # A note is never a command. The feed has no command plane (a command is
+      # the agent page's), and a `/…` note would reach the agent as prose — the
+      # model would then try to obey a command the control plane never saw.
+      ref =
+        push(socket, "send_note", %{
+          "space_id" => space.id,
+          "to" => "worker",
+          "content" => "  /compact keep the goals"
+        })
+
+      assert_reply ref, :error, %{"reason" => "commands_are_not_notes"}, 500
+
       # The picker offered an agent the server no longer has: the refusal names
       # it, so the banner can say which.
       ref =
@@ -259,8 +271,9 @@ defmodule NestWeb.LobbyChannelSpaceFeedTest do
 
       assert_reply ref, :error, %{"reason" => "forbidden"}, 500
 
-      # Only the ghost push reached the send path: the three refusals above it
-      # never did.
+      # Only the ghost push reached the send path: none of the refusals above it
+      # did. (No count here on purpose — this list grows, and a number in a
+      # comment is what rotted the last time.)
       assert_received {:sent, "ghost"}
       refute_received {:sent, "worker"}
     end

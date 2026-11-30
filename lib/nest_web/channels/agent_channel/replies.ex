@@ -11,11 +11,6 @@ defmodule NestWeb.AgentChannel.Replies do
 
   alias NestWeb.ErrorPayload
 
-  # The optional `/compact <focus>` argument: an omitted key, a non-string, or a
-  # blank string all mean "no operator guidance".
-  def optional_focus(%{"focus" => focus}) when is_binary(focus) and focus != "", do: focus
-  def optional_focus(_payload), do: nil
-
   # A non-binary mode is "no mode requested" rather than a value on the wire (the
   # browser contract is string-or-null; `Inbox.put_entry/8` also guards).
   def requested_mode(payload) do
@@ -35,21 +30,26 @@ defmodule NestWeb.AgentChannel.Replies do
   def reply_chat(socket, {:error, reason}),
     do: reply_err(chat_message_reason(reason), socket)
 
-  # The control-plane calls (`compact`, `retry-compaction`, `stop`, …). A
-  # non-idle agent is the one refusal with its own spelling.
+  # The control-plane calls (`chat:command`, `retry-compaction`, `stop`, …). A
+  # non-idle agent is the one refusal with a spelling of its own; an unknown
+  # command carries the name, because the banner quotes it back. Everything else
+  # goes through `chat_message_reason/1`, so a refusal is spelled the same on
+  # both paths.
   def reply_control(:ok, socket), do: {:reply, {:ok, %{}}, socket}
-  def reply_control({:error, :not_found}, socket), do: reply_err("agent_not_found", socket)
+
+  def reply_control({:error, {:unknown_command, name}}, socket),
+    do: {:reply, {:error, %{"reason" => "unknown_command", "command" => name}}, socket}
+
   def reply_control({:error, {:not_idle, s}}, socket), do: reply_err("agent_status_#{s}", socket)
-  def reply_control({:error, reason}, socket), do: reply_err(reason, socket)
+  def reply_control({:error, reason}, socket), do: reply_err(chat_message_reason(reason), socket)
 
   defp reply_err(reason, socket), do: {:reply, {:error, ErrorPayload.from_reason(reason)}, socket}
 
-  # The two refusals `chat:message` spells differently from the atom's own name:
-  # `:not_found` is `agent_not_found` on this channel, and an archived agent has
-  # its own code because its row must not be resurrected to answer. Both are
-  # reached through `chat:message`'s generic `{:error, reason}` arm — the handler
-  # used to have an arm each, and folding them here is what let that `case` stay
-  # inside credo's complexity bound.
+  # The two refusals spelled differently from the atom's own name: `:not_found` is
+  # `agent_not_found` on this channel, and an archived agent has its own code
+  # because its row must not be resurrected to answer. Both paths use this — the
+  # `chat:message` handler used to have an arm each, and folding them here is what
+  # let that `case` stay inside credo's complexity bound.
   def chat_message_reason(:not_found), do: "agent_not_found"
   def chat_message_reason(:archived), do: "agent_archived"
   def chat_message_reason(reason), do: reason
