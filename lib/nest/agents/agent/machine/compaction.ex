@@ -465,7 +465,7 @@ defmodule Nest.Agents.Agent.Machine.Compaction do
         {:ok, [{:append, reminder}, :iterate], machine}
 
       :settle ->
-        Phase.rest(m, :chat, :compaction_carry, [{:finalize, :clean}, {:drain_inbox}])
+        Phase.rest(m, :chat, :compaction_carry, [Phase.finalize_tag(m), {:drain_inbox}])
     end
   end
 
@@ -481,7 +481,10 @@ defmodule Nest.Agents.Agent.Machine.Compaction do
           machine = Phase.enter(%{m | entry: nil}, :chat, :generating, :http)
           {:ok, [{:drain_inbox}], machine}
         else
-          Phase.rest(%{m | entry: nil}, :chat, :resume, [{:finalize, :clean}, {:drain_inbox}])
+          Phase.rest(%{m | entry: nil}, :chat, :resume, [
+            Phase.finalize_tag(m),
+            {:drain_inbox}
+          ])
         end
 
       entry ->

@@ -129,7 +129,7 @@ defmodule Nest.Agents.Agent.Machine.Phase do
   @spec rest(Machine.t(), Machine.kind(), atom(), [Machine.action()]) ::
           {:ok, [Machine.action()], Machine.t()}
   def rest(m, kind, reason, actions) do
-    machine = enter(m, kind, :idle)
+    machine = m |> enter(kind, :idle) |> clear_wait_marker()
     {:ok, GiveUp.actions(machine, reason) ++ actions, machine}
   end
 
@@ -141,9 +141,18 @@ defmodule Nest.Agents.Agent.Machine.Phase do
   @spec block(Machine.t(), Machine.phase(), atom(), [Machine.action()]) ::
           {:ok, [Machine.action()], Machine.t()}
   def block(m, phase, reason, actions) do
-    machine = enter_blocked(m, phase)
+    machine = m |> enter_blocked(phase) |> clear_wait_marker()
     {:ok, GiveUp.actions(machine, reason) ++ actions, machine}
   end
+
+  # The wait marker is turn-scoped like `focus`/`preserve`: a batch that
+  # registered a watch sets it, and it dies with the turn that set it, so no
+  # later turn can inherit "I am still waiting" from a turn that ended. The
+  # resting funnel is the one door out of a turn, so clearing here is the whole
+  # rule. It deliberately does not live in `enter/4`: that runs many times
+  # *inside* a turn (the reply gate's reminded branch re-enters `:generating`),
+  # and it would erase the marker the turn has to carry to its end.
+  defp clear_wait_marker(m), do: %{m | work: %{m.work | awaiting_watch: false}}
 
   # Private on purpose: `block/4` is the door. A caller reaching for this
   # directly would rest the machine without the give-up (the `GuardTest` scan
@@ -151,6 +160,17 @@ defmodule Nest.Agents.Agent.Machine.Phase do
   defp enter_blocked(m, phase) do
     Machine.validate!(%{m | phase: phase, work: %{m.work | worker_kind: nil}})
   end
+
+  # The `{:finalize, …}` action that ends a chat turn. A turn that registered a
+  # watch is *not* finished: its real result arrives later as a message, so its
+  # end may not report completion to a tree parent. `{:finalize, :clean}` does
+  # (the executor sends `{:child_completed, …}`); `{:finalize, :waiting}`
+  # deliberately tells the parent nothing, and the child reports for real when
+  # the watch fires and its own turn ends. One helper, so every site that ends a
+  # chat turn reads the same rule.
+  @spec finalize_tag(Machine.t()) :: {:finalize, :clean | :waiting}
+  def finalize_tag(%Machine{work: %{awaiting_watch: true}}), do: {:finalize, :waiting}
+  def finalize_tag(%Machine{}), do: {:finalize, :clean}
 
   @doc "Clear the in-flight worker bookkeeping."
   @spec clear_worker(Machine.t()) :: Machine.t()
