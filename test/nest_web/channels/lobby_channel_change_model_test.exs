@@ -18,7 +18,6 @@ defmodule NestWeb.LobbyChannelChangeModelTest do
   alias Nest.Accounts.User, as: UserSchema
   alias Nest.Agents.AgentTestHelpers
   alias Nest.Repo
-  alias NestWeb.LobbyChannel
 
   setup do
     Repo.delete_all(InviteSchema)
@@ -33,10 +32,7 @@ defmodule NestWeb.LobbyChannelChangeModelTest do
       )
 
     token = Accounts.AuthToken.sign(user.id)
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-
-    {:ok, _, socket} =
-      subscribe_and_join(connected, LobbyChannel, "lobby")
+    {socket, _init_payload} = join_lobby(token)
 
     {:ok, socket: socket, user: user, token: token}
   end
@@ -128,12 +124,7 @@ defmodule NestWeb.LobbyChannelChangeModelTest do
       # `shared_read_only` reason — Bob is authed, has
       # chat access (shared=true), but lacks ownership.
       bob_token = Accounts.AuthToken.sign(bob.id)
-
-      {:ok, bob_conn} =
-        connect(NestWeb.UserSocket, %{"token" => bob_token})
-
-      {:ok, _, bob_socket} =
-        subscribe_and_join(bob_conn, LobbyChannel, "lobby")
+      {bob_socket, _init_payload} = join_lobby(bob_token)
 
       bob_ref =
         push(bob_socket, "change_model", %{

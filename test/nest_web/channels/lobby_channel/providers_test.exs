@@ -93,16 +93,7 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
 
       Process.put(:providers_admin_id, user.id)
 
-      {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-
-      {:ok, _, socket} =
-        subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-      # Drain the `:after_join` init + broken-agents pushes so later
-      # `assert_receive`/`assert_reply` in each test starts from a clean
-      # mailbox (assert_receive only inspects the next message).
-      assert_push "init", init
-      assert_push "broken_agents_updated", _
+      {socket, init} = join_lobby(token)
 
       # The base a save records deletions against is this describe's own, not
       # the shared `test/data/config.toml`: which providers a dropped payload
@@ -268,10 +259,7 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
         Accounts.redeem_invite(invite_token, %{username: "bob", password: "password456"})
 
       bob_token = Accounts.AuthToken.sign(bob.id)
-
-      {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => bob_token})
-
-      {:ok, _, bob_socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
+      {bob_socket, _init_payload} = join_lobby(bob_token)
 
       ref = push(bob_socket, "save_providers", %{"providers" => []})
       assert_reply ref, :error, %{"reason" => "forbidden"}

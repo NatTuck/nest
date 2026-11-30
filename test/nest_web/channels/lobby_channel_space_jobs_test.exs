@@ -14,6 +14,8 @@ defmodule NestWeb.LobbyChannelSpaceJobsTest do
 
   use NestWeb.ChannelCase, async: true
 
+  import NestWeb.LobbyChannelTestHelpers
+
   import Nest.Test.TmpCleanup
 
   alias Nest.Accounts
@@ -60,14 +62,7 @@ defmodule NestWeb.LobbyChannelSpaceJobsTest do
   end
 
   defp join(token) do
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-    {:ok, _reply, socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    # The join's own pushes, so they cannot be mistaken for a frame under test.
-    # `broken_agents_updated` is also the barrier for the async task the join
-    # starts (it does DB work on this test's sandbox connection).
-    assert_push "init", %{}
-    assert_push "broken_agents_updated", %{broken_agents: _}, 1_000
+    {socket, _init_payload} = join_lobby(token)
     socket
   end
 
@@ -83,11 +78,8 @@ defmodule NestWeb.LobbyChannelSpaceJobsTest do
         workspace_path: AgentTestHelpers.default_test_workspace()
       })
 
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => ctx.token})
-    {:ok, _reply, _socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    assert_push "init", %{space_jobs: entries}
-    assert_push "broken_agents_updated", %{broken_agents: _}, 1_000
+    {_socket, init} = join_lobby(ctx.token)
+    assert %{space_jobs: entries} = init
 
     entry = Enum.find(entries, &(&1.space_id == ctx.space.id))
     assert [%{id: id, agent: "early", status: :running}] = entry.jobs

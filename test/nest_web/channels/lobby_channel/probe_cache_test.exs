@@ -12,6 +12,8 @@ defmodule NestWeb.LobbyChannel.ProbeCacheTest do
   """
   use NestWeb.ChannelCase, async: true
 
+  import NestWeb.LobbyChannelTestHelpers
+
   import Mimic
   import Nest.Test.TmpCleanup
 
@@ -51,7 +53,7 @@ defmodule NestWeb.LobbyChannel.ProbeCacheTest do
           "first-user"
         )
 
-      socket = join_lobby(admin)
+      {socket, _init_payload} = join_lobby(admin)
 
       {:ok, _invite, invite_token} = Accounts.create_invite(admin.id)
 
@@ -61,7 +63,7 @@ defmodule NestWeb.LobbyChannel.ProbeCacheTest do
           password: "password456"
         })
 
-      bob_socket = join_lobby(bob)
+      {bob_socket, _init_payload} = join_lobby(bob)
 
       # The handlers run in the channel process, so this test's `path/0` stub
       # has to be visible there. Bob is allowed the stub too: a regression
@@ -137,20 +139,6 @@ defmodule NestWeb.LobbyChannel.ProbeCacheTest do
       # the absence: a broadcast would have been emitted before the reply.
       refute_push "probe_cache_stats", _, 0
     end
-  end
-
-  # Joins the lobby as `user` and drains the `:after_join` pushes, so a
-  # test's own assertions start from a mailbox it knows.
-  defp join_lobby(user) do
-    {:ok, connected} =
-      connect(NestWeb.UserSocket, %{"token" => Accounts.AuthToken.sign(user.id)})
-
-    {:ok, _, socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    assert_push "init", _
-    assert_push "broken_agents_updated", _
-
-    socket
   end
 
   defp provider do
