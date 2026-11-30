@@ -11,13 +11,14 @@ defmodule NestWeb.LobbyChannelTestHelpers do
   bad workspace passes its own and that value wins.
 
   `join_lobby/1` is the other one: every test that joins the lobby has to wait
-  for the `:after_join` async fetch before it does anything else, and there is
-  exactly one place that wait is written down.
+  for the `:after_join` async fetch before it does anything else, and every join
+  goes through it — with one deliberate exception, `LobbyChannelArchiveTest`,
+  which pins the `init` push with a 0 ms fence (see its `join_lobby/0`).
   """
 
   import ExUnit.Assertions
 
-  import Phoenix.ChannelTest, only: [assert_push: 2, assert_push: 3, connect: 2]
+  import Phoenix.ChannelTest, only: [assert_push: 3, connect: 2]
 
   alias Nest.Accounts.AuthToken
   alias Nest.Accounts.User, as: UserSchema
@@ -52,8 +53,13 @@ defmodule NestWeb.LobbyChannelTestHelpers do
   Postgrex logs `owner #PID<…> exited` — a print, in a suite that may not print.
 
   Blocking on the push is also the only honest fence: the fetch is asynchronous
-  by design, so its frame is the event that says it finished. The bound is a
-  backstop for a fetch that never answers, not a sleep.
+  by design, so its frame is the event that says it finished. Both pushes are
+  waited for with the same 1_000 ms bound — a backstop for a fetch that never
+  answers, not a sleep. (`LobbyChannelArchiveTest` keeps its own join because it
+  asserts the `init` frame with a 0 ms bound: the frame is already in the
+  mailbox when `subscribe_and_join/3` returns, and that file pins the ordering
+  that makes it so. This helper's bound cannot make that claim, so the two are
+  not interchangeable.)
   """
   @spec join_lobby(UserSchema.t() | String.t()) :: {Phoenix.Socket.t(), map()}
   def join_lobby(user_or_token) do
@@ -70,7 +76,7 @@ defmodule NestWeb.LobbyChannelTestHelpers do
     # exits.
     {:ok, _, socket} = ChannelCase.subscribe_and_join(connected, LobbyChannel, "lobby")
 
-    assert_push "init", init_payload
+    assert_push "init", init_payload, 1_000
     assert_push "broken_agents_updated", %{broken_agents: _list}, 1_000
     {socket, init_payload}
   end

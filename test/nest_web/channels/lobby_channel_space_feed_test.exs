@@ -11,6 +11,8 @@ defmodule NestWeb.LobbyChannelSpaceFeedTest do
 
   use NestWeb.ChannelCase, async: true
 
+  import NestWeb.LobbyChannelTestHelpers
+
   import Mimic
 
   alias Nest.Accounts
@@ -371,16 +373,8 @@ defmodule NestWeb.LobbyChannelSpaceFeedTest do
   end
 
   defp join(token) do
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-    {:ok, _reply, socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
+    {socket, _init_payload} = join_lobby(token)
 
-    # The join's own pushes, so they cannot be mistaken for a frame under test.
-    # `broken_agents_updated` is also the barrier for the async task the join
-    # starts: it does DB work on this test's sandbox connection, so waiting for
-    # it is what keeps it from outliving the test's owner. The bound is the one
-    # the other lobby helpers use for the same task.
-    assert_push "init", %{}
-    assert_push "broken_agents_updated", %{broken_agents: _}, 1_000
     # The stub is registered by the test process; the channel is a different
     # process, so it has to be allowed to see it.
     Mimic.allow(Nest.Agents, self(), socket.channel_pid)

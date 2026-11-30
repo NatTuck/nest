@@ -18,6 +18,8 @@ defmodule NestWeb.LobbyChannel.ProvidersWriteOnlyTest do
 
   use NestWeb.ChannelCase, async: true
 
+  import NestWeb.LobbyChannelTestHelpers
+
   import Nest.Test.TmpCleanup
 
   alias Nest.Accounts
@@ -72,13 +74,7 @@ defmodule NestWeb.LobbyChannel.ProvidersWriteOnlyTest do
         "first-user"
       )
 
-    {:ok, connected} =
-      connect(NestWeb.UserSocket, %{"token" => Accounts.AuthToken.sign(admin.id)})
-
-    {:ok, _, socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    assert_push "init", init
-    assert_push "broken_agents_updated", _
+    {socket, init} = join_lobby(Accounts.AuthToken.sign(admin.id))
 
     Mimic.allow(DotConfig, self(), socket.channel_pid)
 
@@ -114,12 +110,7 @@ defmodule NestWeb.LobbyChannel.ProvidersWriteOnlyTest do
         "invite-token"
       )
 
-    {:ok, connected} =
-      connect(NestWeb.UserSocket, %{"token" => Accounts.AuthToken.sign(plain.id)})
-
-    {:ok, _, _socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-    assert_push "init", init
-    assert_push "broken_agents_updated", _
+    {_socket, init} = join_lobby(Accounts.AuthToken.sign(plain.id))
 
     # They cannot save (the handler is admin-gated), but they can *join* — which
     # is exactly why the value cannot be in this payload.

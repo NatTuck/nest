@@ -93,16 +93,7 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
 
       Process.put(:providers_admin_id, user.id)
 
-      {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-
-      {:ok, _, socket} =
-        subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-      # Drain the `:after_join` init + broken-agents pushes so later
-      # `assert_receive`/`assert_reply` in each test starts from a clean
-      # mailbox (assert_receive only inspects the next message).
-      assert_push "init", init
-      assert_push "broken_agents_updated", _
+      {socket, init} = join_lobby(token)
 
       # The base a save records deletions against is this describe's own, not
       # the shared `test/data/config.toml`: which providers a dropped payload

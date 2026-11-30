@@ -34,6 +34,8 @@ defmodule NestWeb.LobbyChannelRescanModelsTest do
   """
   use NestWeb.ChannelCase, async: true
 
+  import NestWeb.LobbyChannelTestHelpers
+
   import Mimic
 
   alias Nest.Accounts
@@ -55,7 +57,7 @@ defmodule NestWeb.LobbyChannelRescanModelsTest do
     test "the push is answered only by its own scan's completion event", %{
       auth_token: auth_token
     } do
-      socket = join_lobby(auth_token)
+      {socket, _init_payload} = join_lobby(auth_token)
 
       stub(Nest.Models, :rescan, fn -> 4242 end)
       Mimic.allow(Nest.Models, self(), socket.channel_pid)
@@ -77,7 +79,7 @@ defmodule NestWeb.LobbyChannelRescanModelsTest do
     end
 
     test "every push waiting on the same scan is answered", %{auth_token: auth_token} do
-      socket = join_lobby(auth_token)
+      {socket, _init_payload} = join_lobby(auth_token)
 
       stub(Nest.Models, :rescan, fn -> 7 end)
       Mimic.allow(Nest.Models, self(), socket.channel_pid)
@@ -90,20 +92,6 @@ defmodule NestWeb.LobbyChannelRescanModelsTest do
       assert_reply ref_a, :ok, %{"scan_id" => 7}
       assert_reply ref_b, :ok, %{"scan_id" => 7}
     end
-  end
-
-  defp join_lobby(auth_token) do
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => auth_token})
-    {:ok, _reply, socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    # The `:after_join` broken-agents fetch runs in a spawned task; wait
-    # for its push so it can't outlive the test's sandbox checkout. It is
-    # pushed after `init` from the same `handle_info/2`, so this also
-    # proves `init` went out; its full payload is asserted in
-    # `LobbyChannelTest`.
-    assert_push "broken_agents_updated", %{broken_agents: _list}, 1_000
-
-    socket
   end
 
   # Assert that `ref` has produced no reply at all.
