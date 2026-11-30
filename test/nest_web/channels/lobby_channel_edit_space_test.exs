@@ -26,7 +26,6 @@ defmodule NestWeb.LobbyChannelEditSpaceTest do
   alias Nest.Agents.AgentTestHelpers
   alias Nest.Repo
   alias Nest.Spaces
-  alias NestWeb.LobbyChannel
 
   setup do
     Repo.delete_all(InviteSchema)
@@ -44,8 +43,7 @@ defmodule NestWeb.LobbyChannelEditSpaceTest do
       )
 
     token = Accounts.AuthToken.sign(user.id)
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-    {:ok, _, socket} = subscribe_and_join(connected, LobbyChannel, "lobby")
+    {socket, _init_payload} = join_lobby(token)
 
     {:ok, socket: socket, user: user}
   end

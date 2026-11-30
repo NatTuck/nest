@@ -554,22 +554,7 @@ defmodule NestWeb.LobbyChannelTest do
   defp model_name(model), do: model[:name] || model["name"]
   defp model_provider(model), do: model[:provider] || model["provider"]
 
-  # Join the lobby and BLOCK until the `:after_join` async
-  # broken-agents fetch delivers its follow-up push. The wait
-  # is critical: the spawned `Task.Supervisor` child does
-  # `Repo.all/1` on this test pid's sandbox checkout; without
-  # it the Task outlives the pid's `Sandbox.checkin/1` and
-  # Postgrex logs "client is still using a connection from
-  # owner". Returns `{socket, init_payload}`.
-  defp join_lobby do
-    {:ok, connected} =
-      connect(NestWeb.UserSocket, %{"token" => Process.get(:lobby_test_token)})
-
-    {:ok, _, socket} =
-      subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    assert_push "init", init_payload
-    assert_push "broken_agents_updated", %{broken_agents: _list}, 1_000
-    {socket, init_payload}
-  end
+  # This file's token is the one its setup puts in the process dictionary; the
+  # join and the `:after_join` drain are `NestWeb.LobbyChannelTestHelpers`'.
+  defp join_lobby, do: join_lobby(Process.get(:lobby_test_token))
 end

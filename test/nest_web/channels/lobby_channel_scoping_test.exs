@@ -27,7 +27,6 @@ defmodule NestWeb.LobbyChannelScopingTest do
   alias Nest.Sandbox.ShellJobs
   alias Nest.Spaces
   alias Nest.Spaces.Space
-  alias NestWeb.LobbyChannel
 
   setup do
     # Same bootstrap as `NestWeb.LobbyChannelTest`: a fresh test user via the
@@ -464,31 +463,12 @@ defmodule NestWeb.LobbyChannelScopingTest do
     space
   end
 
-  # Join the lobby as `user`, blocking until the `:after_join` async
-  # broken-agents fetch delivers its follow-up push (see `join_lobby/0`).
   defp join_as(user) do
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => AuthToken.sign(user.id)})
-    {:ok, _, socket} = subscribe_and_join(connected, LobbyChannel, "lobby")
-
-    assert_push "init", _
-    assert_push "broken_agents_updated", %{broken_agents: _}, 1_000
+    {socket, _init_payload} = join_lobby(user)
     socket
   end
 
-  # Join the lobby and BLOCK until the `:after_join` async broken-agents fetch
-  # delivers its follow-up push. The wait is critical: the spawned
-  # `Task.Supervisor` child does `Repo.all/1` on this test pid's sandbox
-  # checkout; without it the Task outlives the pid's `Sandbox.checkin/1` and
-  # Postgrex logs "client is still using a connection from owner". Returns
-  # `{socket, init_payload}`.
-  defp join_lobby do
-    {:ok, connected} =
-      connect(NestWeb.UserSocket, %{"token" => Process.get(:lobby_scoping_test_token)})
-
-    {:ok, _, socket} = subscribe_and_join(connected, LobbyChannel, "lobby")
-
-    assert_push "init", init_payload
-    assert_push "broken_agents_updated", %{broken_agents: _list}, 1_000
-    {socket, init_payload}
-  end
+  # This file's token is the one its setup puts in the process dictionary; the
+  # join and the `:after_join` drain are `NestWeb.LobbyChannelTestHelpers`'.
+  defp join_lobby, do: join_lobby(Process.get(:lobby_scoping_test_token))
 end

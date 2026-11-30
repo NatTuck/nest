@@ -16,6 +16,8 @@ defmodule NestWeb.LobbyChannel.SpawnAgentTest do
 
   import ExUnit.CaptureLog
 
+  import NestWeb.LobbyChannelTestHelpers
+
   alias Nest.Accounts
   alias Nest.Accounts.Invite, as: InviteSchema
   alias Nest.Accounts.User, as: UserSchema
@@ -26,7 +28,6 @@ defmodule NestWeb.LobbyChannel.SpawnAgentTest do
   alias Nest.Repo
   alias Nest.Spaces
   alias Nest.VocationsFixtures
-  alias NestWeb.LobbyChannel
 
   @model %{"name" => "qwen3.5-plus", "provider" => "model-studio"}
 
@@ -390,9 +391,7 @@ defmodule NestWeb.LobbyChannel.SpawnAgentTest do
   end
 
   defp join_as(user) do
-    token = Accounts.AuthToken.sign(user.id)
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-    {:ok, _, socket} = subscribe_and_join(connected, LobbyChannel, "lobby")
+    {socket, _init_payload} = join_lobby(user)
     socket
   end
 

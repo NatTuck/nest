@@ -268,10 +268,7 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
         Accounts.redeem_invite(invite_token, %{username: "bob", password: "password456"})
 
       bob_token = Accounts.AuthToken.sign(bob.id)
-
-      {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => bob_token})
-
-      {:ok, _, bob_socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
+      {bob_socket, _init_payload} = join_lobby(bob_token)
 
       ref = push(bob_socket, "save_providers", %{"providers" => []})
       assert_reply ref, :error, %{"reason" => "forbidden"}
