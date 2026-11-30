@@ -84,14 +84,14 @@ defmodule NestWeb.AgentChannelAdvancedTest do
     test "init and chat:status carry owedReplies, and a debt shows up on both", %{
       socket: socket,
       agent_id: id,
-      space_id: space_id
+      space_id: space_id,
+      init: init_payload
     } do
       # intentional: the debt reaches the browser (issue #31 decision 15 — state
       # the user cannot see is state we are hiding). Both carriers are asserted
       # because a reconnect may only see one: the join payload and the
       # `chat:status` reply. `[]` when nothing is owed, never nil and never
       # absent, so a missing field can never render as "no debt".
-      assert_push "init", init_payload
       assert init_payload["owedReplies"] == []
 
       ref = push(socket, "chat:status", %{})

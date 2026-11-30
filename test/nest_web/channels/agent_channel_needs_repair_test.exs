@@ -60,11 +60,8 @@ defmodule NestWeb.AgentChannelNeedsRepairTest do
     token = Process.get(:agent_test_token)
     {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
 
-    # The helper setup already joined its own agent and left an `init`
-    # push for it in the test mailbox; consume it so the next push is
-    # the needs_repair agent's.
-    assert_push "init", _helper_init
-
+    # The helper setup drained its own join's init, so the next `init` in this
+    # mailbox is the needs_repair agent's.
     {:ok, _, _socket} =
       subscribe_and_join(connected, NestWeb.AgentChannel, "agent:#{space_id}:#{name}")
 
