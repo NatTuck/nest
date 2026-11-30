@@ -121,7 +121,26 @@ defmodule NestWeb.AgentChannelTestHelpers do
         {:ok, _, socket} =
           subscribe_and_join(connected, AgentChannel, "agent:#{space_id}:#{agent_id}")
 
-        {:ok, socket: socket, agent_id: agent_id, user: user, space_id: space_id}
+        # Drain the join's own `init` push before the test body runs.
+        #
+        # `joined_join/3` ends with `send(self(), {:after_join, agent})`, and
+        # `handle_info({:after_join, agent})` is what pushes `init` — a payload
+        # built from `ShellJobs.list/1` and the agent's introspection. The frame
+        # is already in this mailbox when `subscribe_and_join/3` returns (the
+        # wrapper's trailing call to the channel is answered only after that
+        # message), so this is a plain mailbox read, not a wait.
+        #
+        # Leaving it queued is what made `chat:command`'s reply flaky: the
+        # test's first push queued *behind* the after-join work in the channel,
+        # so a bare `assert_reply` (ExUnit's 100 ms default) measured that work
+        # as well as the handler. A test's first push now reaches an empty
+        # channel mailbox, and the payload is on the context for the tests that
+        # assert on it. The bound never elapses — the frame is already here —
+        # and it is a backstop, not a latency claim.
+        assert_push "init", init_payload, 1_000
+
+        {:ok,
+         socket: socket, agent_id: agent_id, user: user, space_id: space_id, init: init_payload}
       end
     end
   end

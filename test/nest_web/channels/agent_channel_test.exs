@@ -19,10 +19,12 @@ defmodule NestWeb.AgentChannelTest do
 
   describe "join/3" do
     test "the init payload describes the agent, its model, its mode and its usage", %{
-      agent_id: id
+      agent_id: id,
+      init: payload
     } do
-      # One assertion per field of the same join payload (six tests merged).
-      assert_push "init", payload
+      # One assertion per field of the same join payload (six tests merged). The
+      # payload is the setup's join, drained there and handed over on the
+      # context.
 
       # Identity and the join-time counters.
       assert payload["name"] == id
@@ -182,15 +184,12 @@ defmodule NestWeb.AgentChannelTest do
       agent_id: id,
       space_id: space_id
     } do
-      # The setup's subscribe_and_join already pushed the *first*
-      # channel's init (messageCount: 0) into this process's mailbox.
-      # Consume it explicitly so the later `assert_push "init"`
-      # after the rejoin matches the *new* channel's init, not the
-      # stale one. Without this, the assertion sees the setup's
-      # messageCount = 0 and the test would pass for the wrong reason.
-      assert_push "init", _setup_init, 1_000
-
-      # Push one user message; the agent will respond, leaving 2 persisted messages.
+      # The setup drained its own channel's init, so the `assert_push "init"`
+      # below can only be the *new* channel's — not a stale `messageCount: 0`
+      # frame that would make the test pass for the wrong reason.
+      #
+      # Push one user message; the agent will respond, leaving 2 persisted
+      # messages.
       ref = push(socket, "chat:message", %{"content" => "Hello"})
       assert_reply ref, :ok, %{}
 

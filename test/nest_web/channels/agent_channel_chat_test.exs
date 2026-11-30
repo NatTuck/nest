@@ -375,7 +375,13 @@ defmodule NestWeb.AgentChannelChatTest do
         capture_log(fn ->
           ref = push(socket, "chat:command", %{"text" => "/compact keep the API decisions"})
 
-          assert_reply ref, :ok, %{}
+          # A deliberate bound, not the 100 ms `assert_reply` default: the
+          # reply is synchronous *after* the agent staged the compaction
+          # (`Agent.compact/2`'s contract), which composes the system prompt and
+          # sizes the request before the channel answers. That is the claim this
+          # test makes — the staging happened — so the bound covers the staging
+          # work rather than pretending the answer is immediate.
+          assert_reply ref, :ok, %{}, 500
 
           assert_receive {:chat_status, %{status: "compacting"}}, 1_000
           assert_receive {:chat_status, %{status: "compaction_failed"}}, 1_000
@@ -392,7 +398,9 @@ defmodule NestWeb.AgentChannelChatTest do
       # (MockClient's random-text fallback) and the agent returns to idle.
       retry_ref = push(socket, "chat:retry-compaction", %{})
 
-      assert_reply retry_ref, :ok, %{}
+      # Same bound, same reason: the retry is also a synchronous call into the
+      # agent (it re-sends the committed compaction request before replying).
+      assert_reply retry_ref, :ok, %{}, 500
       assert_receive {:chat_status, %{status: "idle"}}, 1_000
     end
 

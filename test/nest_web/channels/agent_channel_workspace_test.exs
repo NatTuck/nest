@@ -19,10 +19,9 @@ defmodule NestWeb.AgentChannelWorkspaceTest do
   setup :verify_on_exit!
 
   test "the init payload carries the vocation's identity and the workspace_path", %{
-    space_id: space_id
+    space_id: space_id,
+    init: payload
   } do
-    assert_push "init", payload
-
     # `get_vocation_info/1` carries the role the agent was created with, which
     # is what the header shows. It carries no `modes`: there is nothing
     # per-vocation left to describe.
