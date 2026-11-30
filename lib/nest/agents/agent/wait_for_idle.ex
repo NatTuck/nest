@@ -8,7 +8,8 @@ defmodule Nest.Agents.Agent.WaitForIdle do
 
     * the tool worker registers interest and returns immediately, reporting
       that a watch is outstanding (`Nest.Agents.Agent.Watch`); the machine
-      reads that off the result and ends the caller's turn, so the agent goes
+      reads that off the result and ends the caller's turn — once the reply
+      gate has settled, so an owed reply is reminded first — so the agent goes
       idle (issue #54) and a human can message it;
     * the watch's task runs `await/6` off the agent's turn. When the event
       fires the caller is woken with a bare notice — no payload (issue #62:
