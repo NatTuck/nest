@@ -94,6 +94,7 @@ defmodule MachineStructureTest do
                  :active_message_index,
                  :active_worker,
                  :active_worker_kind,
+                 :awaiting_watch,
                  :backgrounded,
                  :ctx,
                  :focus,

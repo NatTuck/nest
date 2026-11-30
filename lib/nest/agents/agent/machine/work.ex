@@ -57,7 +57,14 @@ defmodule Nest.Agents.Agent.Machine.Work do
             # Turn-scoped: `Machine.Phase.enter/4` clears them when the
             # compaction turn ends (a chat turn or idle begins).
             focus: nil,
-            preserve: nil
+            preserve: nil,
+            # Turn-scoped: set by the batch that registered a watch (a wait
+            # tool, issue #54). The turn is not finished when its watch is
+            # still outstanding, so `Machine.Phase.finalize_tag/1` keeps its
+            # end from reporting completion to a tree parent. Cleared by the
+            # resting funnel (`Phase.rest/4`/`block/4`), the one door out of a
+            # turn — never by `enter/4`, which runs inside the turn.
+            awaiting_watch: false
 
   @type t :: %__MODULE__{
           ctx: map() | nil,
@@ -73,7 +80,8 @@ defmodule Nest.Agents.Agent.Machine.Work do
           preflight: map() | nil,
           backgrounded: %{reference() => %{pid: pid(), ids: [String.t()]}},
           focus: String.t() | nil,
-          preserve: String.t() | nil
+          preserve: String.t() | nil,
+          awaiting_watch: boolean()
         }
 
   @doc "Reset the working set."

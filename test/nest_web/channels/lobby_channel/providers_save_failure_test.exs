@@ -24,6 +24,8 @@ defmodule NestWeb.LobbyChannel.ProvidersSaveFailureTest do
 
   use NestWeb.ChannelCase, async: true
 
+  import NestWeb.LobbyChannelTestHelpers
+
   import Nest.Test.TmpCleanup
 
   alias Nest.Accounts
@@ -62,13 +64,7 @@ defmodule NestWeb.LobbyChannel.ProvidersSaveFailureTest do
 
     token = Accounts.AuthToken.sign(user.id)
 
-    {:ok, connected} = connect(NestWeb.UserSocket, %{"token" => token})
-    {:ok, _, socket} = subscribe_and_join(connected, NestWeb.LobbyChannel, "lobby")
-
-    # Drain the `:after_join` init + broken-agents pushes so the assertions
-    # below start from a clean mailbox.
-    assert_push "init", _
-    assert_push "broken_agents_updated", _
+    {socket, _init_payload} = join_lobby(token)
 
     # The handler runs in the channel process; make this test's `local_file`
     # stub visible there.
