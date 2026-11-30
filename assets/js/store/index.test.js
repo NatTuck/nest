@@ -5476,4 +5476,28 @@ describe("store", () => {
       expect(useStore.getState().agents).toEqual(before);
     });
   });
+
+  describe("composer drafts", () => {
+    it("clears a draft only while it still holds the text a send consumed", () => {
+      const { setDraft, clearDraftIfUnchanged } = useStore.getState();
+
+      // The send's own text is still there: clear it.
+      setDraft("worker", "/compact keep the goals");
+      clearDraftIfUnchanged("worker", "/compact keep the goals");
+      expect(useStore.getState().drafts.worker).toBe("");
+
+      // Text typed during the round trip is the user's, not the sent
+      // message's, so the send must not wipe it.
+      setDraft("worker", "/compact keep the goals");
+      setDraft("worker", "/compact keep the goals and the tests");
+      clearDraftIfUnchanged("worker", "/compact keep the goals");
+      expect(useStore.getState().drafts.worker).toBe(
+        "/compact keep the goals and the tests",
+      );
+
+      // A key with no draft is left alone, not created.
+      clearDraftIfUnchanged("space:9", "anything");
+      expect(useStore.getState().drafts["space:9"]).toBeUndefined();
+    });
+  });
 });

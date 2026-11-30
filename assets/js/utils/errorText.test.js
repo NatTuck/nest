@@ -34,4 +34,15 @@ describe("errorText", () => {
       ),
     ).toMatch(/^\/ws\/AGENTS\.md has more than one name on disk/);
   });
+
+  it("says what a refused command means, rather than quoting the enum", () => {
+    // A refused command is not a message: the user has to know that nothing
+    // was sent and that the draft is still there to try again.
+    expect(
+      errorText({ reason: "agent_status_compacting" }, "fallback"),
+    ).toMatch(/try again when it's idle/);
+    expect(
+      errorText({ reason: "unknown_command", command: "nope" }, "fallback"),
+    ).toBe("/nope is not a command.");
+  });
 });

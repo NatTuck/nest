@@ -57,12 +57,29 @@ function useDrafts() {
   }, []);
   return mockDrafts;
 }
-vi.mock("../store", () => ({
-  useStore: (selector) => {
+vi.mock("../store", () => {
+  // The real action clears the box only when the draft still holds what was
+  // sent; the rule itself is tested in `store/index.test.js`. Here it is a spy,
+  // so the page tests assert *that the page asks for the clear*, and when.
+  const clearDraftIfUnchanged = vi.fn();
+  const useStore = (selector) => {
     const drafts = useDrafts();
-    return selector({ ...mockState, drafts, setDraft });
-  },
-}));
+    return selector({
+      ...mockState,
+      drafts,
+      setDraft,
+      clearDraftIfUnchanged,
+    });
+  };
+  // Event handlers read the store directly, as the real one allows.
+  useStore.getState = () => ({
+    ...mockState,
+    drafts: mockDrafts,
+    setDraft,
+    clearDraftIfUnchanged,
+  });
+  return { useStore };
+});
 
 // The hook is covered directly by `useScrollToBottom.test.js` (23 tests over
 // fabricated element metrics). Mocking it here is about the *wiring*: that the
@@ -75,6 +92,7 @@ vi.mock("../hooks/useScrollToBottom", () => ({
 }));
 
 import { SpaceFeed } from "./SpaceFeed";
+import { useStore } from "../store";
 
 const SPACE = {
   id: 1,
@@ -154,6 +172,11 @@ function renderFeed(props = {}) {
 beforeEach(() => {
   mocks.requestSpaceFeed.mockReset();
   mocks.sendSpaceNote.mockReset();
+  // The real send answers on success, and the composer clears the draft from
+  // that answer — so the default mock has to answer too, or every send test
+  // would be exercising a path the server never has.
+  mocks.sendSpaceNote.mockImplementation((...args) => args[4]?.());
+  useStore.getState().clearDraftIfUnchanged.mockClear();
   mocks.dismissSpaceQueries.mockReset();
   mocks.editSpace.mockReset();
   mocks.cancelEditSpace.mockReset();
@@ -699,8 +722,41 @@ describe("SpaceFeed", () => {
       "plan",
     ]);
 
-    // The input is cleared on send, like the agent page's composer.
-    expect(screen.getByLabelText("Message")).toHaveValue("");
+    // The box is cleared once the server has the note, by the store action
+    // that only clears a draft still holding what was sent — the rule lives in
+    // `store/index.test.js`; this is the page asking for it. The argument is
+    // the draft as it stood (untrimmed): the note is sent trimmed, but the box
+    // is compared to what it held.
+    expect(useStore.getState().clearDraftIfUnchanged).toHaveBeenCalledWith(
+      "space:1",
+      "  what is the status?  ",
+    );
+  });
+
+  it("keeps the note when the server refuses it", () => {
+    renderFeed();
+
+    // The feed has no command plane, so it refuses a `/…` note. The refusal
+    // must not eat what the user typed: the sentence points at the agent page,
+    // and the text is still there to take with them.
+    mocks.sendSpaceNote.mockImplementation(
+      (_spaceId, _to, _content, _mode, _onOk, onError) =>
+        onError({ reason: "commands_are_not_notes" }),
+    );
+
+    fireEvent.change(screen.getByLabelText("Message"), {
+      target: { value: "/compact keep the goals" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /send/i }));
+
+    expect(
+      screen.getByText("Slash commands run on the agent's page."),
+    ).toBeInTheDocument();
+    // The page asked for no clear, so the box still holds the note.
+    expect(useStore.getState().clearDraftIfUnchanged).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Message")).toHaveValue(
+      "/compact keep the goals",
+    );
   });
 
   it("sends to the agent the picker selects", () => {

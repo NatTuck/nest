@@ -28,7 +28,7 @@ import {
   stopMessage,
   retryCompaction,
   compactionLoopOk,
-  compactAgent,
+  sendCommand,
   killShellJob,
   fetchShellLog,
   refreshShellJobs,
@@ -4655,25 +4655,9 @@ describe("channels", () => {
     });
   });
 
-  describe("compactAgent", () => {
-    it("should call onError when not connected to agent", async () => {
-      let errorCalled = false;
-      compactAgent("missing-agent", "", (_err) => {
-        errorCalled = true;
-      });
-
-      await vi.waitFor(() => {
-        assert.strictEqual(errorCalled, true);
-      });
-    });
-
-    it("should not throw when not connected and onError is omitted", () => {
-      assert.doesNotThrow(() => {
-        compactAgent("missing-agent");
-      });
-    });
-
-    it("pushes chat:compact (with an optional focus) without adding a user message or a waiting flag", async () => {
+  describe("sendCommand", () => {
+    // Join one idle agent, so a push has a channel to go out on.
+    async function joinedAgent() {
       setNextJoinResult("agent:1:agent-1", {
         autoInit: {
           id: "agent-1",
@@ -4690,14 +4674,38 @@ describe("channels", () => {
           "connected",
         );
       });
+    }
 
-      const noFocusCapture = captureNextPush("agent:1:agent-1", "chat:compact");
-      compactAgent("agent-1");
-      assert.deepStrictEqual(await noFocusCapture, {});
+    it("should call onError when not connected to agent", async () => {
+      let errorCalled = false;
+      sendCommand("missing-agent", "/compact", {
+        onError: (_err) => {
+          errorCalled = true;
+        },
+      });
 
-      const focusCapture = captureNextPush("agent:1:agent-1", "chat:compact");
-      compactAgent("agent-1", "focus on tests");
-      assert.deepStrictEqual(await focusCapture, { focus: "focus on tests" });
+      await vi.waitFor(() => {
+        assert.strictEqual(errorCalled, true);
+      });
+    });
+
+    it("should not throw when not connected and no callbacks are given", () => {
+      assert.doesNotThrow(() => {
+        sendCommand("missing-agent", "/compact");
+      });
+    });
+
+    it("sends the text verbatim, without adding a user message or a waiting flag", async () => {
+      await joinedAgent();
+
+      const capture = captureNextPush("agent:1:agent-1", "chat:command");
+      sendCommand("agent-1", "/compact keep the goals");
+
+      // The server owns the parse: the client does not split the name off, so
+      // the whole draft is what crosses the wire.
+      assert.deepStrictEqual(await capture, {
+        text: "/compact keep the goals",
+      });
 
       // A command is control-plane: unlike sendMessage it must not
       // optimistically append a user message or mark the agent as
@@ -4707,36 +4715,53 @@ describe("channels", () => {
       assert.notStrictEqual(cache.waitingForResponse, true);
     });
 
-    it("should push chat:compact and invoke onError on push failure", async () => {
-      setNextJoinResult("agent:1:agent-1", {
-        autoInit: {
-          id: "agent-1",
-          model: { name: "gpt-4", provider: "openai" },
-          messageCount: 0,
-          status: "idle",
+    it("reports the server's verdict, and never reads a refusal as an accept", async () => {
+      await joinedAgent();
+
+      let okCalled = 0;
+      const refusals = [];
+      const callbacks = {
+        onOk: () => {
+          okCalled += 1;
         },
-      });
-      joinAgent("agent-1", 1);
+        onError: (err) => refusals.push(err),
+      };
 
+      sendCommand("agent-1", "/compact", callbacks);
       await vi.waitFor(() => {
-        assert.strictEqual(
-          useStore.getState().agentsCache["agent-1"]?.status,
-          "connected",
-        );
+        assert.strictEqual(okCalled, 1);
       });
 
-      setNextPushResult("agent:1:agent-1", "chat:compact", {
+      // A refusal is not an acceptance — the caller's draft has to survive it —
+      // and the reason is the server's, passed through untouched.
+      setNextPushResult("agent:1:agent-1", "chat:command", {
         error: { reason: "agent_status_compacting" },
       });
+      sendCommand("agent-1", "/compact", callbacks);
 
-      let errorCalled = false;
-      compactAgent("agent-1", "", (_err) => {
-        errorCalled = true;
+      await vi.waitFor(() => {
+        assert.strictEqual(refusals.length, 1);
+      });
+      assert.strictEqual(refusals[0].reason, "agent_status_compacting");
+      assert.strictEqual(okCalled, 1);
+    });
+
+    it("reports a lost reply as a timeout, not as a success", async () => {
+      await joinedAgent();
+
+      const refusals = [];
+
+      // A push with no reply at all must not look like a success: the caller
+      // clears the draft only on `onOk`, so silence has to be an error.
+      setNextPushResult("agent:1:agent-1", "chat:command", { timeout: true });
+      sendCommand("agent-1", "/compact", {
+        onError: (err) => refusals.push(err),
       });
 
       await vi.waitFor(() => {
-        assert.strictEqual(errorCalled, true);
+        assert.strictEqual(refusals.length, 1);
       });
+      assert.strictEqual(refusals[0].reason, "command_timeout");
     });
   });
 

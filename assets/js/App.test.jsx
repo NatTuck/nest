@@ -45,7 +45,7 @@ import { stubDesktopQuery } from "./test/match_media";
 // App.jsx pulls in the whole router (and therefore every page),
 // so the mock has to carry the real module's exports: a page
 // that references one at module scope (e.g. `ChatPage`'s
-// `compactAgent`) fails to import when the mock omits it.
+// `sendCommand`) fails to import when the mock omits it.
 // Spread the actual module and override only the three calls
 // this file spies on.
 vi.mock("./channels", async () => {

@@ -1,4 +1,4 @@
-import { describeConfigFileError } from "./chatErrors.js";
+import { describeConfigFileError, describeSendError } from "./chatErrors.js";
 
 /**
  * One line for a failed push or save, whatever shape the failure came
@@ -10,17 +10,18 @@ import { describeConfigFileError } from "./chatErrors.js";
  * `fallback` is the caller's own sentence, so a failure the server
  * explained nothing about still says what the click was trying to do.
  *
- * The one reply that outranks `message` is the `config_file_not_regular`
- * refusal (see `describeConfigFileError`): it is a bare enum plus the file it
- * is about, so the shared sentence is the only useful wording for it.
+ * Two replies outrank `message`, because a bare enum is all they carry and a
+ * sentence is the only useful wording for them: the `config_file_not_regular`
+ * refusal (see `describeConfigFileError`) and the send/command refusals (see
+ * `describeSendError` — an agent's status, an unknown command, a note that is
+ * a command).
  */
 export function errorText(err, fallback) {
-  // A `config_file_not_regular` reply is the one reason a bare enum is
-  // useless: the user has to know which file, and the remedy depends on the
-  // `type` the server sent. `describeConfigFileError` is the single wording
-  // for it, shared with the create-space and edit-agent paths, so it is asked
-  // first rather than being flattened into `reason` below.
   return (
-    describeConfigFileError(err) || err?.message || err?.reason || fallback
+    describeSendError(err) ||
+    describeConfigFileError(err) ||
+    err?.message ||
+    err?.reason ||
+    fallback
   );
 }

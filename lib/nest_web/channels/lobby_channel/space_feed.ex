@@ -58,6 +58,7 @@ defmodule NestWeb.LobbyChannel.SpaceFeed do
 
   alias Nest.Address
   alias Nest.Agents
+  alias Nest.Agents.Commands
   alias Nest.Blueprints
   alias Nest.Modes
   alias Nest.Notes
@@ -200,9 +201,17 @@ defmodule NestWeb.LobbyChannel.SpaceFeed do
   # A blank note is not a note, and a mode this build does not know must not
   # reach the agent: `Nest.Modes` refuses it in the sandbox, but the message
   # would still claim it. Both are refused before anything is written.
+  #
+  # A note that is a command is refused for the same reason: this page has no
+  # command plane (a command is the agent page's, over the agent channel), and a
+  # `/…` note would be delivered to the agent as prose — the model would then try
+  # to obey a command that never reached the control plane. `Commands.command?/1`
+  # is the same predicate the composer routes on, so "is this a command" has one
+  # definition.
   defp validate(content, mode) do
     cond do
       String.trim(content) == "" -> {:error, :blank_content}
+      Commands.command?(content) -> {:error, :commands_are_not_notes}
       is_nil(mode) or Modes.valid?(mode) -> :ok
       true -> {:error, :invalid_mode}
     end
