@@ -73,6 +73,34 @@ describe("EditAgentDialog", () => {
     });
   });
 
+  it("selects a provider-less model whose name contains a slash", () => {
+    // `modelRef` writes just the name when there is no provider, and a name with
+    // a slash looks like a `provider/name` pair. The reference must still round
+    // trip, or the dialog shows nothing and refuses to save a model the agent
+    // already runs on.
+    storeModels = [{ name: "vllm/Qwen3.5-35B" }];
+
+    const { onSave } = setup({
+      current: {
+        name: "vllm/Qwen3.5-35B",
+        provider: null,
+        thinking_level: "medium",
+      },
+    });
+
+    expect(screen.getByLabelText("Model").value).toBe("vllm/Qwen3.5-35B");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onSave).toHaveBeenCalledWith({
+      model: {
+        name: "vllm/Qwen3.5-35B",
+        provider: null,
+        thinking_level: "medium",
+      },
+    });
+  });
+
   it("has no working-directory field", () => {
     // A workspace is a *space* property (`spaces.workspace_path`), so the agent
     // dialog neither shows nor sends one.

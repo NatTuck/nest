@@ -558,8 +558,8 @@ defmodule Nest.Models do
   # `{provider_name, model_name}` — a model name alone is not an identity, and
   # two providers serving the same name must both survive the merge — and has
   # `%DotConfig.Model{}` values (each model carrying what the provider said about
-  # multi-modal input), and `limits_map` has `%{model_id => {source, limit}}`
-  # shape.
+  # multi-modal input), and `limits_map` has
+  # `%{provider_name => %{model_id => {source, limit}}}` shape.
   #
   # Empty maps on failure (`ChatModel.list_models_with_metadata/1`
   # swallows transport errors and returns `[]`).

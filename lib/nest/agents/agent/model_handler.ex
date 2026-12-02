@@ -88,7 +88,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
   the same model name on another provider may declare something different, and
   the notice must describe the endpoint the agent actually uses.
   """
-  @spec facts(%{model: String.t() | nil, provider: String.t() | nil}, integer()) :: facts()
+  @spec facts(Nest.LLM.ClientConfig.t(), integer()) :: facts()
   def facts(%{model: name, provider: provider}, context_limit) do
     %{
       kind: :model,

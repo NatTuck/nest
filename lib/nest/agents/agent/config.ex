@@ -31,7 +31,8 @@ defmodule Nest.Agents.Agent.Config do
   `{provider, name}`, and passing only the name would let the catalog's other
   provider serving the same name stand in for this one.
   """
-  @spec create_client_config(map()) :: {:ok, ClientConfig.t()} | {:error, :no_model_name}
+  @spec create_client_config(map()) ::
+          {:ok, ClientConfig.t()} | {:error, :no_model_name | struct()}
   def create_client_config(model) do
     model_name = ChatModel.model_name(model)
 

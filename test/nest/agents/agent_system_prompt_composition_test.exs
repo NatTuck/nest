@@ -12,6 +12,7 @@ defmodule Nest.Agents.AgentSystemPromptCompositionTest do
 
   import Nest.Test.TmpCleanup
 
+  alias Nest.Agents.Agent.Init
   alias Nest.Agents.Agent.SystemPrompt
   alias Nest.LLM.MockClient
   alias Nest.Sandbox.Mounts
@@ -403,6 +404,36 @@ defmodule Nest.Agents.AgentSystemPromptCompositionTest do
       # the tool-gated sections are absent for this vocation (asserted by the
       # tool-less test above), so the model sentence follows the identity line.
       assert prompt =~ "That may change when cloned.\n\n\nYour model is \"text-model\"."
+    end
+
+    test "composes with the provider the model actually resolves to" do
+      # The prompt is composed in the caller, before the client config exists, so
+      # it cannot read `ClientConfig.provider`. It must ask the same resolution
+      # `ChatModel.new/1` uses: a name-only model whose catalog entry declares
+      # image input must say so, or the prompt and `file-read` disagree about the
+      # agent's own model.
+      stub_catalog([
+        %{
+          "name" => "shared",
+          "provider" => "images",
+          "multi_modal" => %{"input" => ["image"]}
+        }
+      ])
+
+      attrs =
+        Init.prepare(%{
+          name: "agent",
+          space_id: 1,
+          sandbox_backend: "none",
+          network_access: false,
+          model: %{name: "shared"},
+          vocation: tool_vocation("ModelSectionResolved")
+        })
+
+      {prompt, _mode, _tools, _vocation, _metrics} = attrs.prepared
+
+      assert prompt =~ ~s(Your model is "shared".)
+      assert prompt =~ "It accepts image input"
     end
 
     test "states the verdict for the provider the agent runs on, not another provider's" do

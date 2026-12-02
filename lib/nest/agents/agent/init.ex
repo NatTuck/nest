@@ -249,7 +249,7 @@ defmodule Nest.Agents.Agent.Init do
         Map.get(attrs, :name, ""),
         %SystemPrompt.Identity{
           depth: Map.get(attrs, :depth, 0),
-          provider: ChatModel.model_provider(model),
+          provider: ChatModel.resolve_provider(model),
           model: ChatModel.model_name(model)
         }
       )

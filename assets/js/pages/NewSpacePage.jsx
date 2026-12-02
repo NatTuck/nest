@@ -100,6 +100,11 @@ export function NewSpacePage() {
   // The `<select>` holds a model *reference* (`"provider/name"`): the same model
   // name can come from two providers, and the pair is what identifies one.
   const selectedModelData = findModel(models, selectedModel);
+  // A selection the catalog no longer resolves is not a choice: submitting it
+  // would drop the provider and send a bare name. The one exception is the
+  // form's own `gpt-4` fallback, offered when there are no models at all.
+  const modelSelectionLost =
+    models.length > 0 && selectedModel !== "" && !selectedModelData;
   const thinkingOptions = resolveThinkingOptions(models, selectedModel);
 
   // The server holds the `rescan_models` push open until the scan is
@@ -121,14 +126,17 @@ export function NewSpacePage() {
   };
 
   const handleCreateSpace = () => {
-    const validationError = validateNewSpaceForm({
-      name,
-      selectedBlueprint,
-      selectedModel,
-      sandboxBackend,
-      requiresWorkspace,
-      workspacePath,
-    });
+    const validationError =
+      validateNewSpaceForm({
+        name,
+        selectedBlueprint,
+        selectedModel,
+        sandboxBackend,
+        requiresWorkspace,
+        workspacePath,
+      }) ||
+      (modelSelectionLost &&
+        "That model is no longer in the list — choose one.");
 
     if (validationError) {
       setError(validationError);
@@ -138,8 +146,9 @@ export function NewSpacePage() {
     setIsCreating(true);
     setError(null);
 
-    // The catalog entry carries the provider; a reference with no entry is the
-    // form's `gpt-4` fallback (no models configured), which has only a name.
+    // The catalog entry carries the provider. A reference with no entry here can
+    // only be the `gpt-4` fallback (no models configured) — a stale selection is
+    // refused above — so it has nothing but a name.
     const model = {
       ...(selectedModelData || { name: modelNameFromRef(selectedModel) }),
       thinking_level: selectedThinking,

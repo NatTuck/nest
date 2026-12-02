@@ -161,7 +161,7 @@ defmodule Nest.Persistence.AgentCompaction do
         agent.name,
         %SystemPrompt.Identity{
           depth: agent.depth || 0,
-          provider: ChatModel.model_provider(agent.model),
+          provider: ChatModel.resolve_provider(agent.model),
           model: ChatModel.model_name(agent.model)
         }
       )
@@ -172,7 +172,7 @@ defmodule Nest.Persistence.AgentCompaction do
   defp summarizer_model(agent, opts) do
     case normalize_model(opts[:model]) do
       nil -> agent.model
-      model -> Map.put_new(model, "provider", ChatModel.model_provider(agent.model))
+      model -> Map.put_new(model, "provider", ChatModel.resolve_provider(agent.model))
     end
   end
 

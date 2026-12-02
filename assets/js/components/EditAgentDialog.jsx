@@ -36,15 +36,26 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   const [selectedThinking, setSelectedThinking] = useState("medium");
   const [saveError, setSaveError] = useState(null);
 
+  // The agent's current values as primitives: `current` is a fresh object on
+  // every parent render, and depending on its identity would re-run the effect
+  // below and silently revert a selection the user just made.
+  const currentName = current?.name ?? null;
+  const currentProvider = current?.provider ?? null;
+  const currentThinking = current?.thinking_level ?? "medium";
+
   // Initialize the form from the agent's current values whenever the
   // modal opens.
   useEffect(() => {
     if (open) {
-      setSelectedRef(modelRef(current));
-      setSelectedThinking(current?.thinking_level ?? "medium");
+      setSelectedRef(
+        currentName
+          ? modelRef({ name: currentName, provider: currentProvider })
+          : "",
+      );
+      setSelectedThinking(currentThinking);
       setSaveError(null);
     }
-  }, [open, current]);
+  }, [open, currentName, currentProvider, currentThinking]);
 
   if (!open) {
     return null;
@@ -56,8 +67,12 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
     : DEFAULT_THINKING_LEVELS;
 
   const handleReset = () => {
-    setSelectedRef(modelRef(current));
-    setSelectedThinking(current?.thinking_level ?? "medium");
+    setSelectedRef(
+      currentName
+        ? modelRef({ name: currentName, provider: currentProvider })
+        : "",
+    );
+    setSelectedThinking(currentThinking);
     setSaveError(null);
   };
 

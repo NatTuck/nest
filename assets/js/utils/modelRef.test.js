@@ -15,24 +15,22 @@ const MODELS = [
   { name: "only-alpha", provider: "alpha" },
   { name: "vllm/Qwen3.5", provider: "alpha" },
   { name: "no-provider" },
+  // A provider-less model whose name contains a slash: its reference is the
+  // bare name, which parses as a pair, so `findModel` has to fall back.
+  { name: "vllm/Qwen3.5-35B" },
 ];
 
 describe("modelRef", () => {
-  it("joins the provider and the name", () => {
+  it("joins the provider and the name, keeping slashes in the name", () => {
     expect(modelRef({ name: "shared", provider: "beta" })).toBe("beta/shared");
-  });
-
-  it("keeps a model name that itself contains slashes", () => {
     expect(modelRef({ name: "vllm/Qwen3.5", provider: "alpha" })).toBe(
       "alpha/vllm/Qwen3.5",
     );
   });
 
-  it("is the bare name when the map carries no provider", () => {
+  it("is the bare name without a provider, and empty with no model", () => {
     expect(modelRef({ name: "no-provider" })).toBe("no-provider");
-  });
-
-  it("is empty for no model at all", () => {
+    expect(modelRef({ name: "vllm/Qwen3.5-35B" })).toBe("vllm/Qwen3.5-35B");
     expect(modelRef(null)).toBe("");
     expect(modelRef({})).toBe("");
   });
@@ -44,12 +42,15 @@ describe("findModel", () => {
       name: "shared",
       provider: "beta",
     });
-  });
-
-  it("splits on the first slash, so a model name may contain slashes", () => {
+    // Split on the first slash, so a model name may contain slashes.
     expect(findModel(MODELS, "alpha/vllm/Qwen3.5")).toEqual({
       name: "vllm/Qwen3.5",
       provider: "alpha",
+    });
+    // ...and a provider-less model with a slashed name round-trips through
+    // `modelRef` even though the reference looks like a pair.
+    expect(findModel(MODELS, modelRef({ name: "vllm/Qwen3.5-35B" }))).toEqual({
+      name: "vllm/Qwen3.5-35B",
     });
   });
 
@@ -76,12 +77,9 @@ describe("findModel", () => {
 });
 
 describe("modelNameFromRef", () => {
-  it("returns the name half of a reference", () => {
+  it("returns the name half of a reference, and a bare name unchanged", () => {
     expect(modelNameFromRef("beta/shared")).toBe("shared");
     expect(modelNameFromRef("alpha/vllm/Qwen3.5")).toBe("vllm/Qwen3.5");
-  });
-
-  it("returns a bare name unchanged", () => {
     expect(modelNameFromRef("gpt-4")).toBe("gpt-4");
     expect(modelNameFromRef("")).toBe("");
   });

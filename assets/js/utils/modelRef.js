@@ -33,6 +33,13 @@ export function modelRef(model) {
  * A bare name matches only when **exactly one** entry has it: several is
  * `undefined`, which callers render as "nothing selected" and require the user
  * to choose, rather than resolving to whichever entry came first.
+ *
+ * The split is on the first slash, so a model name that contains slashes survives
+ * (`"alpha/vllm/Qwen3.5"`). A model with *no* provider whose name contains a
+ * slash produces that same shape — `modelRef` writes just the name — so a pair
+ * that matches nothing falls back to the whole reference as a name, under the
+ * same exactly-one rule. That cannot weaken the ambiguity rule above: a bare
+ * name served twice is still `undefined`.
  */
 export function findModel(models, ref) {
   const list = models || [];
@@ -43,7 +50,8 @@ export function findModel(models, ref) {
   if (slash > 0) {
     const provider = ref.slice(0, slash);
     const name = ref.slice(slash + 1);
-    return list.find((m) => m.provider === provider && m.name === name);
+    const hit = list.find((m) => m.provider === provider && m.name === name);
+    if (hit) return hit;
   }
 
   const matches = list.filter((m) => m.name === ref);

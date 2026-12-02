@@ -77,6 +77,46 @@ defmodule Nest.ChatModelTest do
     end
   end
 
+  describe "resolve_provider/1 (the one rule for which endpoint a model is on)" do
+    test "answers the provider the map names, without consulting the catalog" do
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+
+      assert ChatModel.resolve_provider(%{name: "x", provider: "p"}) == "p"
+      assert ChatModel.resolve_provider(%{"name" => "x", "provider" => "p"}) == "p"
+    end
+
+    test "answers the one provider the catalog serves the name from" do
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("only-here", "a")] end)
+
+      assert ChatModel.resolve_provider(%{name: "only-here"}) == "a"
+    end
+
+    test "answers nil when several providers serve the name" do
+      # The prompt asks this before the client config exists, so it must refuse
+      # exactly where `new/1` refuses — never pick one of them.
+      stub_shared_model()
+
+      assert ChatModel.resolve_provider(%{name: "shared-model"}) == nil
+    end
+
+    test "answers nil for a name the catalog does not have, and for no model" do
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+
+      assert ChatModel.resolve_provider(%{name: "ghost"}) == nil
+      assert ChatModel.resolve_provider(nil) == nil
+      assert ChatModel.resolve_provider(%{}) == nil
+    end
+
+    test "answers nil when the catalog cannot be asked" do
+      # Prompt composition runs in the caller (and in `Agent.init/1` for an
+      # unprepared start), so a Models process that is down must degrade to
+      # "cannot resolve" rather than take the start down with it.
+      Mimic.stub(Nest.Models, :list, fn -> exit(:timeout) end)
+
+      assert ChatModel.resolve_provider(%{name: "x"}) == nil
+    end
+  end
+
   describe "new/1 by provider" do
     test "creates config using provider's first explicit model" do
       # model-studio has explicit models defined

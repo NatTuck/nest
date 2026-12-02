@@ -13,8 +13,8 @@ defmodule Nest.Models.Catalog do
   alias Nest.Models.MultiModal
 
   @doc """
-  The merged model list for `state`. Static config wins over
-  auto-discovery for the same model. The `context_limit` returned per
+  The merged model list for `state`. Static config wins over auto-discovery
+  for the same `{provider, model}` pair. The `context_limit` returned per
   entry is the *effective* value resolved across the three layers in
   priority order:
 

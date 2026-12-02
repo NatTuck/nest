@@ -12,8 +12,7 @@ defmodule Nest.Agents do
   alias Nest.Agents.{Agent, Registry, Supervisor}
   alias Nest.Agents.PersistedAgent
   alias Nest.Agents.Visibility
-  alias Nest.DotConfig
-  alias Nest.DotConfig.ModelIndex
+  alias Nest.ChatModel
   alias Nest.Notes
   alias Nest.Persistence
   alias Nest.Vocations
@@ -97,33 +96,24 @@ defmodule Nest.Agents do
 
   # Fill in the provider a caller left off, from the model's identity.
   #
-  # A model is identified by `{provider, name}`, so a name alone resolves only
-  # when exactly one provider serves it. Several is deliberately left alone:
-  # `ChatModel` then refuses the ambiguous reference, the agent starts in
-  # `:model_missing`, and the reason names the providers that serve it. Picking
-  # one here would silently run the agent on an endpoint the caller did not
-  # choose — which is the bug this whole identity exists to remove.
+  # The rule is `ChatModel.resolve_provider/1`'s — the same resolution the agent
+  # will run on, over the same catalog (discovered models included, which is
+  # what a provider added on the Providers page has). A name the catalog serves
+  # from several providers resolves to `nil`, so the map is left alone and the
+  # agent starts in `:model_missing` with a reason naming them; picking one here
+  # would silently run the agent on an endpoint the caller did not choose.
   defp enrich_model(model) when is_map(model) do
-    name = model[:name] || model["name"]
-    provider = model[:provider] || model["provider"]
-
-    if is_binary(name) and provider == nil, do: fill_provider(model, name), else: model
+    if ChatModel.model_provider(model) == nil do
+      case ChatModel.resolve_provider(model) do
+        nil -> model
+        provider -> Map.put(model, :provider, provider)
+      end
+    else
+      model
+    end
   end
 
   defp enrich_model(model), do: model
-
-  defp fill_provider(model, name) do
-    case DotConfig.load() do
-      {:ok, config} ->
-        case ModelIndex.named(config, name) do
-          [%{provider_name: provider}] -> Map.put(model, :provider, provider)
-          _ -> model
-        end
-
-      _ ->
-        model
-    end
-  end
 
   @doc """
   Gets the public info of an agent by its `{space_id, name}`.

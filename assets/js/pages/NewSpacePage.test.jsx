@@ -334,6 +334,47 @@ describe("NewSpacePage", () => {
     });
   });
 
+  it("refuses to submit a selection the catalog no longer has", () => {
+    const { rerender } = renderPage();
+
+    fireEvent.change(screen.getByLabelText("Space Name"), {
+      target: { value: "Stale Project" },
+    });
+    fireEvent.change(screen.getByLabelText("Select Blueprint"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByLabelText("Select Model"), {
+      target: { value: "openai/gpt-4o" },
+    });
+    fireEvent.change(screen.getByLabelText("Workspace Path"), {
+      target: { value: "/home/nat/proj" },
+    });
+
+    // A rescan replaces the catalog and the chosen entry is gone. Submitting the
+    // stale reference would drop the provider and send a bare name, so the form
+    // says so instead.
+    mockState = {
+      ...mockState,
+      models: [{ name: "qwen3.5-plus", provider: "model-studio" }],
+    };
+    act(() => {
+      rerender(
+        <MemoryRouter initialEntries={["/spaces/new"]}>
+          <Routes>
+            <Route path="/spaces/new" element={<NewSpacePage />} />
+            <Route path="/spaces" element={<div>Spaces Landing</div>} />
+            <Route path="/space/:spaceSlug" element={<SpaceRoute />} />
+          </Routes>
+        </MemoryRouter>,
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
+
+    expect(mocks.createSpace).not.toHaveBeenCalled();
+    expect(screen.getByText(/no longer in the list/i)).toBeInTheDocument();
+  });
+
   it("renders a model without a provider as just its name", () => {
     mockState = {
       models: [{ name: "gpt-4o" }],

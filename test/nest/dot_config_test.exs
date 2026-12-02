@@ -15,7 +15,7 @@ defmodule Nest.DotConfigTest do
     path =
       Path.join(
         System.tmp_dir!(),
-        "#{label}_#{System.unique_integer([:positive])}.toml"
+        "nest-tmp-#{label}_#{System.unique_integer([:positive])}.toml"
       )
 
     File.write!(path, toml)
@@ -94,7 +94,7 @@ defmodule Nest.DotConfigTest do
   end
 
   describe "model identity" do
-    test "get_model/3 addresses the pair, and models_named/2 reports every provider" do
+    test "ModelIndex.get/3 addresses the pair, and the map holds one entry per pair" do
       {:ok, config} = DotConfig.load()
 
       assert ModelIndex.get(config, "model-studio", "qwen3.5-plus").provider_name ==
@@ -103,12 +103,23 @@ defmodule Nest.DotConfigTest do
       # The pair, not the name: another provider's model is not this one.
       assert ModelIndex.get(config, "pegasus", "qwen3.5-plus") == nil
 
-      assert config
-             |> ModelIndex.named("qwen3.5-plus")
-             |> Enum.map(& &1.provider_name) == ["model-studio"]
+      # One entry per pair: the name alone is not a key.
+      assert Map.has_key?(config.models, {"model-studio", "qwen3.5-plus"})
+      refute Map.has_key?(config.models, "qwen3.5-plus")
+    end
 
-      assert ModelIndex.named(config, "no-such-model") == []
-      assert ModelIndex.named(config, nil) == []
+    test "refuses a provider name containing a slash" do
+      # A model is addressed as "provider/model-name", split on the first slash.
+      # A provider named `a/b` would make that reference address nothing, so it
+      # is a load error rather than a silently unreachable model.
+      toml = """
+      [providers."a/b"]
+      base-url = "http://slash.local/v1"
+      """
+
+      assert_raise RuntimeError, ~r/may not contain/, fn ->
+        DotConfig.load(write_toml!(toml, "slash_provider"))
+      end
     end
 
     test "two providers may define the same model name, and both are kept" do
@@ -140,9 +151,6 @@ defmodule Nest.DotConfigTest do
 
       assert ModelIndex.get(config, "alpha", "shared").context_limit == 1000
       assert ModelIndex.get(config, "beta", "shared").context_limit == 2000
-
-      assert config |> ModelIndex.named("shared") |> Enum.map(& &1.provider_name) ==
-               ["alpha", "beta"]
     end
   end
 

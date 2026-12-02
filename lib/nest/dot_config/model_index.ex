@@ -9,9 +9,14 @@ defmodule Nest.DotConfig.ModelIndex do
   silently stand in for the other's — which is how an agent pinned to one
   endpoint ended up running on another.
 
+  So a lookup is by the pair. A caller that holds only a name is asking a
+  different question — "which providers serve this?" — and that one is answered
+  by the catalog (`Nest.ChatModel.resolve_provider/1`), which includes discovered
+  models; this map holds only what the config files declare.
+
   It lives here rather than in `Nest.DotConfig` because that module is at its
-  file-length cap (issue #80), and because the key shape and the lookups that
-  depend on it belong in one place.
+  file-length cap (issue #80), and because the key shape and the lookup that
+  depends on it belong in one place.
   """
 
   alias Nest.DotConfig.Model
@@ -37,29 +42,12 @@ defmodule Nest.DotConfig.ModelIndex do
   The provider's model, addressed by the `{provider, name}` pair that is its
   identity.
 
-  A caller that holds only a name asks `named/2` and decides what several answers
-  mean; it must not pick one silently.
+  A caller that holds only a name is asking a different question, and must ask
+  the catalog (`Nest.ChatModel.resolve_provider/1`): this map knows only what
+  the config files declare, not what discovery found.
   """
   @spec get(map(), String.t() | nil, String.t() | nil) :: Model.t() | nil
   def get(config, provider_name, model_name) do
     Map.get(config.models, {provider_name, model_name})
-  end
-
-  @doc """
-  Every configured model named `model_name`, across providers, sorted by
-  provider name.
-
-  Returned as a list rather than a single model because the answer can be more
-  than one, and choosing one silently is the defect the pair key exists to
-  remove.
-  """
-  @spec named(map(), String.t() | nil) :: [Model.t()]
-  def named(_config, nil), do: []
-
-  def named(config, model_name) do
-    config.models
-    |> Enum.filter(fn {{_provider, name}, _model} -> name == model_name end)
-    |> Enum.map(fn {_key, model} -> model end)
-    |> Enum.sort_by(& &1.provider_name)
   end
 end

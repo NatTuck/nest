@@ -55,6 +55,51 @@ defmodule Nest.ChatModel do
   def model_provider(model) when is_map(model), do: model[:provider] || model["provider"]
 
   @doc """
+  The provider `new/1` resolves for a model map, or `nil`.
+
+  This is the *one* rule for "which endpoint is this model on", and it is the
+  same rule `new/1` applies: the provider the map names, or — when it names none
+  — the single provider the catalog serves that name from. Several providers is
+  `nil`, because a silent pick is exactly what the `{provider, name}` identity
+  exists to remove.
+
+  The prompt is composed before the client config exists (it is built in the
+  caller, for the index-0 system row), so it cannot read
+  `ClientConfig.provider`. Asking this instead keeps the two in agreement: both
+  read the same catalog, and a model that does not resolve here does not resolve
+  there either, which starts the agent in `:model_missing` with no prompt to
+  disagree about.
+  """
+  @spec resolve_provider(map() | nil) :: String.t() | nil
+  def resolve_provider(model) do
+    name = model_name(model)
+
+    cond do
+      is_nil(name) -> nil
+      provider = model_provider(model) -> provider
+      true -> sole_provider(catalog(), name)
+    end
+  end
+
+  defp sole_provider(all_models, name) do
+    case matching_models(all_models, name, nil) do
+      [entry] -> entry["provider"]
+      _none_or_several -> nil
+    end
+  end
+
+  # The catalog, or nothing when its manager cannot be asked: not running, or not
+  # answering (a `GenServer.call` that times out exits the caller, and this catch
+  # covers that too). `nil` is the honest answer to "the catalog cannot be
+  # asked", and a model that cannot be resolved is `:model_missing` — the same
+  # outcome as a name the catalog does not have.
+  defp catalog do
+    Models.list()
+  catch
+    :exit, _reason -> []
+  end
+
+  @doc """
   Creates a client config for the given model specification.
 
   Options:
@@ -204,28 +249,47 @@ defmodule Nest.ChatModel do
   # Private functions
 
   defp find_by_model(all_models, config, model_name, provider_name) do
-    case matching_models(all_models, model_name, provider_name) do
-      [model] ->
-        case DotConfig.get_provider(config, model["provider"]) do
-          nil ->
-            {:error, ProviderNotFoundError.exception("Provider not found: #{model["provider"]}")}
-
-          provider ->
-            build_client_config(provider, model_name)
-        end
-
-      [] ->
-        {:error,
-         ModelNotFoundError.exception("Model not found: #{model_ref(model_name, provider_name)}")}
-
-      several ->
-        {:error,
-         ModelNotFoundError.exception(
-           "Model #{inspect(model_name)} is served by several providers " <>
-             "(#{Enum.map_join(several, ", ", & &1["provider"])}); " <>
-             "specify one as \"provider/#{model_name}\""
-         )}
+    with :ok <- check_provider(config, provider_name) do
+      case matching_models(all_models, model_name, provider_name) do
+        [model] -> build_matched(config, model, model_name)
+        [] -> {:error, ModelNotFoundError.exception(not_found_message(model_name, provider_name))}
+        several -> {:error, ModelNotFoundError.exception(ambiguous_message(model_name, several))}
+      end
     end
+  end
+
+  # A named provider that the config does not define is its own refusal: the
+  # model may well exist, so answering "model not found" would send the caller
+  # looking in the wrong place.
+  defp check_provider(_config, nil), do: :ok
+
+  defp check_provider(config, provider_name) do
+    case DotConfig.get_provider(config, provider_name) do
+      nil -> {:error, ProviderNotFoundError.exception("Provider not found: #{provider_name}")}
+      _provider -> :ok
+    end
+  end
+
+  # The catalog can outlive a config edit until the next scan (a deleted
+  # provider's discovered models linger), so the matched entry's provider is
+  # checked too rather than assumed present.
+  defp build_matched(config, model, model_name) do
+    case DotConfig.get_provider(config, model["provider"]) do
+      nil ->
+        {:error, ProviderNotFoundError.exception("Provider not found: #{model["provider"]}")}
+
+      provider ->
+        build_client_config(provider, model_name)
+    end
+  end
+
+  defp not_found_message(model_name, provider_name),
+    do: "Model not found: #{model_ref(model_name, provider_name)}"
+
+  defp ambiguous_message(model_name, several) do
+    "Model #{inspect(model_name)} is served by several providers " <>
+      "(#{Enum.map_join(several, ", ", & &1["provider"])}); " <>
+      "specify one as \"provider/#{model_name}\""
   end
 
   # A model's identity is `{provider, name}`. A caller that names a provider gets

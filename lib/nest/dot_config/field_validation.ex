@@ -126,13 +126,29 @@ defmodule Nest.DotConfig.FieldValidation do
   shapes are the writer's, but a whitespace-only *key* in a hand-written file is
   the same unaddressable provider and is refused at load like any other bad
   value.
+
+  A name may not contain `/`. That is not cosmetic: a model is addressed as
+  `"provider/model-name"` — what `models-list` prints, what `agents-spawn`'s
+  `model` argument accepts, and what the model pickers select — and the
+  reference is split on the **first** slash so a model name that itself contains
+  slashes survives. A provider named `a/b` therefore makes `"a/b/model"` parse as
+  provider `a` and model `b/model`, which addresses nothing. Refusing the name at
+  load turns a silently unreachable model into a startup error naming the
+  provider, which is the same convention the rest of this module follows.
   """
   @spec provider_name(term()) :: String.t()
   def provider_name(name) when is_binary(name) do
-    if String.trim(name) == "" do
-      raise "invalid provider name #{inspect(name)}: must be a non-empty string"
-    else
-      name
+    cond do
+      String.trim(name) == "" ->
+        raise "invalid provider name #{inspect(name)}: must be a non-empty string"
+
+      String.contains?(name, "/") ->
+        raise "invalid provider name #{inspect(name)}: a name may not contain \"/\", " <>
+                "because a model is addressed as \"provider/model-name\" and the first " <>
+                "slash separates the two"
+
+      true ->
+        name
     end
   end
 
