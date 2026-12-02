@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 
 import { spawnAgent } from "../channels";
 import { describeCreateError } from "../utils/chatErrors";
+import { findModel, modelLabel, modelRef } from "../utils/modelRef";
 import { useStore } from "../store";
 
 /**
@@ -81,7 +82,9 @@ export function SpawnAgentDialog({
 
   const [name, setName] = useState("");
   const [vocation, setVocation] = useState("");
-  const [modelName, setModelName] = useState("");
+  // The select's value is a model *reference* (`"provider/name"`): the same
+  // model name can be served by two providers, and only the pair identifies one.
+  const [selectedModel, setSelectedModel] = useState("");
   const [error, setError] = useState(null);
   const [spawning, setSpawning] = useState(false);
 
@@ -93,7 +96,7 @@ export function SpawnAgentDialog({
     if (!open) return;
     setName("");
     setVocation("");
-    setModelName("");
+    setSelectedModel("");
     setError(null);
     setSpawning(false);
   }, [open]);
@@ -114,7 +117,7 @@ export function SpawnAgentDialog({
   // A model is required: an agent created without one starts blocked on
   // `:model_missing`, which is a state to recover from, not a way to spawn — the
   // server refuses the push, and the button says so before it is pressed.
-  const chosenModel = models.find((model) => model.name === modelName);
+  const chosenModel = findModel(models, selectedModel);
 
   const submit = () => {
     // No double submit: the push is in flight and the reply is what closes the
@@ -245,8 +248,8 @@ export function SpawnAgentDialog({
             </label>
             <select
               id="spawn-model"
-              value={modelName}
-              onChange={(event) => setModelName(event.target.value)}
+              value={selectedModel}
+              onChange={(event) => setSelectedModel(event.target.value)}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
             >
               {/* Required, not a default: an agent with no model starts
@@ -254,9 +257,8 @@ export function SpawnAgentDialog({
                   only the placeholder. */}
               <option value="">Choose a model…</option>
               {models.map((model) => (
-                <option key={model.name} value={model.name}>
-                  {model.name}
-                  {model.provider ? ` (${model.provider})` : ""}
+                <option key={modelRef(model)} value={modelRef(model)}>
+                  {modelLabel(model)}
                 </option>
               ))}
             </select>

@@ -50,7 +50,7 @@ defmodule Nest.DotConfig.ProviderTombstonesTest do
       assert Map.keys(config.providers) |> Enum.sort() == ["alpha", "beta"]
       # The models come with the provider, because the flat map is derived from
       # the merged list.
-      assert config.models["alpha-model"].provider_name == "alpha"
+      assert config.models[{"alpha", "alpha-model"}].provider_name == "alpha"
     end
 
     test "a same-named provider is replaced by local.toml's, per name", %{
@@ -92,7 +92,7 @@ defmodule Nest.DotConfig.ProviderTombstonesTest do
       {:ok, config} = DotConfig.load()
 
       refute Map.has_key?(config.providers, "alpha")
-      refute Map.has_key?(config.models, "alpha-model")
+      refute Map.has_key?(config.models, {"alpha", "alpha-model"})
       assert Map.keys(config.providers) |> Enum.sort() == ["beta", "kept"]
     end
 

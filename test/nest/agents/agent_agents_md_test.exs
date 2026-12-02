@@ -147,7 +147,7 @@ defmodule Nest.Agents.AgentAgentsMdTest do
           Mounts.new(nil, nil),
           {nil, nil},
           "agent",
-          %SystemPrompt.Identity{depth: 0, model: nil}
+          %SystemPrompt.Identity{depth: 0, provider: nil, model: nil}
         )
 
       refute system_prompt =~ "Here are AGENTS.md guidelines for this project:"
@@ -200,7 +200,7 @@ defmodule Nest.Agents.AgentAgentsMdTest do
         Mounts.new(workspace, nil),
         {128_000, :default},
         "agent-under-test",
-        %SystemPrompt.Identity{depth: 0, model: nil}
+        %SystemPrompt.Identity{depth: 0, provider: nil, model: nil}
       )
 
     prompt

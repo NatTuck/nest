@@ -8,8 +8,8 @@ defmodule Nest.Agents.Agent.Config do
 
     * `create_client_config/1` — build a `ClientConfig` from
       the user's model attribute.
-    * `configured_context_limit/1` — read the optional
-      `context-limit` value for a model from DotConfig.
+    * `configured_context_limit/2` — read the optional
+      `context-limit` value for a `{provider, model}` pair from DotConfig.
     * `configured_max_tool_iterations/0` — read the optional
       `max-tool-iterations` value from DotConfig.
 
@@ -19,19 +19,24 @@ defmodule Nest.Agents.Agent.Config do
 
   alias Nest.ChatModel
   alias Nest.DotConfig
+  alias Nest.DotConfig.ModelIndex
   alias Nest.LLM.ClientConfig
 
   @doc """
   Build a `ClientConfig` from the user's model attribute.
   Returns `{:error, :no_model_name}` if the attribute is
   missing the required `:name` (or `"name"`) key.
+
+  The provider travels with the name: a model is identified by
+  `{provider, name}`, and passing only the name would let the catalog's other
+  provider serving the same name stand in for this one.
   """
   @spec create_client_config(map()) :: {:ok, ClientConfig.t()} | {:error, :no_model_name}
   def create_client_config(model) do
     model_name = ChatModel.model_name(model)
 
     if model_name do
-      case ChatModel.new(model: model_name) do
+      case ChatModel.new(model: model_name, provider: ChatModel.model_provider(model)) do
         {:ok, client_config} ->
           {:ok, %{client_config | thinking_effort: resolve_thinking_effort(model)}}
 
@@ -67,8 +72,8 @@ defmodule Nest.Agents.Agent.Config do
     else
       case DotConfig.load() do
         {:ok, config} ->
-          model_effort(config, ChatModel.model_name(model)) ||
-            provider_effort(config, model_provider(model)) ||
+          model_effort(config, ChatModel.model_provider(model), ChatModel.model_name(model)) ||
+            provider_effort(config, ChatModel.model_provider(model)) ||
             DotConfig.default_thinking_effort(config) ||
             DotConfig.default_thinking_effort()
 
@@ -78,10 +83,10 @@ defmodule Nest.Agents.Agent.Config do
     end
   end
 
-  defp model_effort(_config, nil), do: nil
+  defp model_effort(_config, _provider, nil), do: nil
 
-  defp model_effort(config, model_name) do
-    case DotConfig.get_model(config, model_name) do
+  defp model_effort(config, provider, model_name) do
+    case ModelIndex.get(config, provider, model_name) do
       nil -> nil
       model -> model.thinking_effort
     end
@@ -96,19 +101,21 @@ defmodule Nest.Agents.Agent.Config do
     end
   end
 
-  defp model_provider(model), do: model[:provider] || model["provider"]
-
   @doc """
   Look up the per-model `thinking-effort` in DotConfig. Returns
   `nil` when absent.
-  """
-  @spec configured_thinking_effort(String.t() | nil) :: atom() | nil
-  def configured_thinking_effort(nil), do: nil
 
-  def configured_thinking_effort(model_name) when is_binary(model_name) do
+  Addressed by `{provider, name}`, like every other model lookup: the same name
+  on another provider is a different model with its own config.
+  """
+  @spec configured_thinking_effort(String.t() | nil, String.t() | nil) :: atom() | nil
+  def configured_thinking_effort(nil, _model_name), do: nil
+
+  def configured_thinking_effort(provider, model_name)
+      when is_binary(provider) and is_binary(model_name) do
     case DotConfig.load() do
       {:ok, config} ->
-        case DotConfig.get_model(config, model_name) do
+        case ModelIndex.get(config, provider, model_name) do
           nil -> nil
           model -> model.thinking_effort
         end
@@ -117,6 +124,8 @@ defmodule Nest.Agents.Agent.Config do
         nil
     end
   end
+
+  def configured_thinking_effort(_provider, _model_name), do: nil
 
   @doc """
   Look up the provider-wide `default-thinking-effort` in DotConfig.
@@ -154,14 +163,19 @@ defmodule Nest.Agents.Agent.Config do
   Look up the user-configured `context-limit` for this model
   in DotConfig. Returns `nil` when absent so the caller can
   decide whether to fall through to the probe.
-  """
-  @spec configured_context_limit(String.t() | nil) :: non_neg_integer() | nil
-  def configured_context_limit(nil), do: nil
 
-  def configured_context_limit(model_name) when is_binary(model_name) do
+  Addressed by `{provider, name}`: the same model name on another provider may
+  be configured with a different context window, and resolving it by name alone
+  is how an agent ends up sized for an endpoint it is not talking to.
+  """
+  @spec configured_context_limit(String.t() | nil, String.t() | nil) :: non_neg_integer() | nil
+  def configured_context_limit(nil, _model_name), do: nil
+
+  def configured_context_limit(provider, model_name)
+      when is_binary(provider) and is_binary(model_name) do
     case DotConfig.load() do
       {:ok, config} ->
-        case DotConfig.get_model(config, model_name) do
+        case ModelIndex.get(config, provider, model_name) do
           nil -> nil
           model -> model.context_limit
         end
@@ -170,6 +184,8 @@ defmodule Nest.Agents.Agent.Config do
         nil
     end
   end
+
+  def configured_context_limit(_provider, _model_name), do: nil
 
   @doc """
   Look up the provider-wide `default-context-limit` for this

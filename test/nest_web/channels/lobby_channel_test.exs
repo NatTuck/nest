@@ -138,7 +138,13 @@ defmodule NestWeb.LobbyChannelTest do
       assert qwen_model["provider"] == "model-studio"
       assert qwen_model["context_limit"] == 512_000
 
-      minimax_model = Enum.find(payload.models, fn m -> m["name"] == "MiniMax-M2.5" end)
+      # Matched on the `{provider, name}` pair: the pegasus scan may have
+      # discovered a same-named model, and this asserts the static entry.
+      minimax_model =
+        Enum.find(payload.models, fn m ->
+          m["name"] == "MiniMax-M2.5" and m["provider"] == "model-studio"
+        end)
+
       assert minimax_model != nil
       assert minimax_model["provider"] == "model-studio"
       assert minimax_model["context_limit"] == nil

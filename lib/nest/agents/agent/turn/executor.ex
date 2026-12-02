@@ -600,7 +600,11 @@ defmodule Nest.Agents.Agent.Turn.Executor do
         Mounts.from_agent(state),
         {state.llm_metrics.context_limit, state.llm_metrics.context_limit_source},
         state.name,
-        %SystemPrompt.Identity{depth: state.depth, model: state.client_config.model}
+        %SystemPrompt.Identity{
+          depth: state.depth,
+          provider: state.client_config.provider,
+          model: state.client_config.model
+        }
       )
 
     tool_names = ToolFilter.exclude_spawn_at_max_depth(tool_names, state.depth)

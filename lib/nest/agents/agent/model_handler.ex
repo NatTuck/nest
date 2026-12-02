@@ -79,18 +79,21 @@ defmodule Nest.Agents.Agent.ModelHandler do
         }
 
   @doc """
-  The facts the prompt states about a model, from its name and its context limit.
+  The facts the prompt states about a model, from the client config it runs on
+  and its context limit.
 
-  The verdict is `Nest.Models.MultiModal.input_support/2`'s — the same one
+  The verdict is `Nest.Models.MultiModal.input_support/3`'s — the same one
   `file-read`'s media gate reads — so the notice, the prompt and the tool cannot
-  disagree about the same model.
+  disagree about the same model. It is asked for the `{provider, model}` pair:
+  the same model name on another provider may declare something different, and
+  the notice must describe the endpoint the agent actually uses.
   """
-  @spec facts(String.t() | nil, integer()) :: facts()
-  def facts(name, context_limit) do
+  @spec facts(%{model: String.t() | nil, provider: String.t() | nil}, integer()) :: facts()
+  def facts(%{model: name, provider: provider}, context_limit) do
     %{
       kind: :model,
       model: name,
-      verdict: MultiModal.input_support(name, :image),
+      verdict: MultiModal.input_support(provider, name, :image),
       context_limit: context_limit
     }
   end
@@ -194,7 +197,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
     old_status = Machine.status_for(state.live.machine)
     # The facts the prompt states *now*, read before the change: the notice is
     # only owed when one of them moves.
-    old_facts = facts(state.client_config.model, state.llm_metrics.context_limit)
+    old_facts = facts(state.client_config, state.llm_metrics.context_limit)
 
     case Config.create_client_config(new_model) do
       {:error, reason} ->
@@ -207,7 +210,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
           :ok ->
             new_state = apply_new_model(state, new_model, client_config)
-            new_facts = facts(new_state.client_config.model, new_state.llm_metrics.context_limit)
+            new_facts = facts(new_state.client_config, new_state.llm_metrics.context_limit)
 
             state =
               new_state

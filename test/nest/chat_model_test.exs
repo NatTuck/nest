@@ -35,6 +35,48 @@ defmodule Nest.ChatModelTest do
     end
   end
 
+  describe "new/1 with a model's provider" do
+    test "uses the provider it is given, not another provider's copy of the name" do
+      stub_shared_model()
+
+      assert {:ok, config} = ChatModel.new(model: "shared-model", provider: "b")
+      assert config.model == "shared-model"
+      assert config.provider == "b"
+      assert config.base_url == "http://b.local/v1"
+    end
+
+    test "refuses a bare name when several providers serve it" do
+      # The whole point: the name alone does not identify a model, and picking
+      # one silently is how an agent pinned to one endpoint ran on another.
+      stub_shared_model()
+
+      assert {:error, %Nest.ChatModel.ModelNotFoundError{message: msg}} =
+               ChatModel.new(model: "shared-model")
+
+      assert msg =~ "several providers"
+      assert msg =~ "(a, b)"
+      assert msg =~ ~s("provider/shared-model")
+    end
+
+    test "resolves a bare name when exactly one provider serves it" do
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("only-here", "a")] end)
+      stub_config(["a"])
+
+      assert {:ok, config} = ChatModel.new(model: "only-here")
+      assert config.provider == "a"
+    end
+
+    test "names both halves when the provider does not serve the model" do
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+      stub_config(["a"])
+
+      assert {:error, %Nest.ChatModel.ModelNotFoundError{message: msg}} =
+               ChatModel.new(model: "nope", provider: "a")
+
+      assert msg =~ "a/nope"
+    end
+  end
+
   describe "new/1 by provider" do
     test "creates config using provider's first explicit model" do
       # model-studio has explicit models defined
@@ -416,5 +458,49 @@ defmodule Nest.ChatModelTest do
 
       assert log =~ "Provider not found: unknown-provider-xyz"
     end
+  end
+
+  # Two providers serving one model name, which is the case the identity exists
+  # for. Stubbed rather than added to `test/data/config.toml` so no other test
+  # file's catalog grows a duplicate name.
+  defp stub_shared_model do
+    Mimic.stub(Nest.Models, :list, fn ->
+      [model_entry("shared-model", "a"), model_entry("shared-model", "b")]
+    end)
+
+    stub_config(["a", "b"])
+  end
+
+  # `ChatModel.new/1` reads the config through `DotConfig.load!/0`, whose
+  # internal call to `load/0` is a *local* call and so bypasses Mimic's proxy
+  # (see `Nest.DotConfig.load/0`). Both spellings are stubbed for that reason.
+  defp stub_config(names) do
+    config = config_with_providers(names)
+    Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
+    Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
+  end
+
+  defp model_entry(name, provider) do
+    %{
+      "name" => name,
+      "provider" => provider,
+      "context_limit" => nil,
+      "multi_modal" => nil,
+      "thinking_levels" => []
+    }
+  end
+
+  defp config_with_providers(names) do
+    providers =
+      Map.new(names, fn name ->
+        {name,
+         %DotConfig.Provider{
+           name: name,
+           base_url: "http://#{name}.local/v1",
+           protocol: "openai"
+         }}
+      end)
+
+    %{providers: providers, models: %{}}
   end
 end

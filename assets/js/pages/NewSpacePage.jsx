@@ -19,6 +19,12 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { createSpace, rescanModels, suggestSpaceName } from "../channels";
 import { RescanButton } from "../components/RescanButton";
 import { describeCreateError } from "../utils/chatErrors.js";
+import {
+  findModel,
+  modelLabel,
+  modelNameFromRef,
+  modelRef,
+} from "../utils/modelRef";
 import { vocationRequiresWorkspace } from "../utils/vocationWorkspace";
 import {
   DEFAULT_SANDBOX_BACKEND,
@@ -43,6 +49,8 @@ export function NewSpacePage() {
   useDocumentTitle(["New space"]);
   const [name, setName] = useState("");
   const [selectedBlueprint, setSelectedBlueprint] = useState("");
+  // A model *reference* (`"provider/name"`), not a bare name: two providers may
+  // serve the same name and only the pair identifies the endpoint.
   const [selectedModel, setSelectedModel] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("medium");
   const [workspacePath, setWorkspacePath] = useState("");
@@ -89,6 +97,9 @@ export function NewSpacePage() {
   const networkAccess =
     networkChoice ?? selectedBlueprintData?.default_net ?? true;
 
+  // The `<select>` holds a model *reference* (`"provider/name"`): the same model
+  // name can come from two providers, and the pair is what identifies one.
+  const selectedModelData = findModel(models, selectedModel);
   const thinkingOptions = resolveThinkingOptions(models, selectedModel);
 
   // The server holds the `rescan_models` push open until the scan is
@@ -127,10 +138,10 @@ export function NewSpacePage() {
     setIsCreating(true);
     setError(null);
 
+    // The catalog entry carries the provider; a reference with no entry is the
+    // form's `gpt-4` fallback (no models configured), which has only a name.
     const model = {
-      ...(models.find((m) => m.name === selectedModel) || {
-        name: selectedModel,
-      }),
+      ...(selectedModelData || { name: modelNameFromRef(selectedModel) }),
       thinking_level: selectedThinking,
     };
 
@@ -265,9 +276,8 @@ export function NewSpacePage() {
             <option value="">Choose a model...</option>
             {models.length > 0 ? (
               models.map((model) => (
-                <option key={model.name} value={model.name}>
-                  {model.name}
-                  {model.provider ? ` (${model.provider})` : ""}
+                <option key={modelRef(model)} value={modelRef(model)}>
+                  {modelLabel(model)}
                 </option>
               ))
             ) : (

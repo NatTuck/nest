@@ -293,6 +293,47 @@ describe("NewSpacePage", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers the same model name from two providers, and sends the one chosen", () => {
+    // A model's identity is `{provider, name}`: the same name from two
+    // providers is two entries, and the provider suffix is what tells them
+    // apart on screen.
+    mockState = {
+      ...mockState,
+      models: [...sampleModels, { name: "gpt-4o", provider: "backup" }],
+    };
+
+    renderPage();
+
+    expect(
+      screen.getByRole("option", { name: "gpt-4o (openai)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "gpt-4o (backup)" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Space Name"), {
+      target: { value: "Dup Project" },
+    });
+    fireEvent.change(screen.getByLabelText("Select Blueprint"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByLabelText("Select Model"), {
+      target: { value: "backup/gpt-4o" },
+    });
+    fireEvent.change(screen.getByLabelText("Workspace Path"), {
+      target: { value: "/home/nat/proj" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
+
+    expect(mocks.createSpace).toHaveBeenCalledTimes(1);
+    const [model] = mocks.createSpace.mock.calls[0];
+    expect(model).toEqual({
+      name: "gpt-4o",
+      provider: "backup",
+      thinking_level: "medium",
+    });
+  });
+
   it("renders a model without a provider as just its name", () => {
     mockState = {
       models: [{ name: "gpt-4o" }],
@@ -330,7 +371,7 @@ describe("NewSpacePage", () => {
       target: { value: "2" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
@@ -372,7 +413,7 @@ describe("NewSpacePage", () => {
       target: { value: "2" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -418,7 +459,7 @@ describe("NewSpacePage", () => {
       target: { value: "2" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -441,7 +482,7 @@ describe("NewSpacePage", () => {
       target: { value: "2" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -505,7 +546,7 @@ describe("NewSpacePage", () => {
       target: { value: "1" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -526,7 +567,7 @@ describe("NewSpacePage", () => {
       target: { value: "1" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -579,7 +620,7 @@ describe("NewSpacePage", () => {
       target: { value: "1" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -608,7 +649,7 @@ describe("NewSpacePage", () => {
       target: { value: "1" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },
@@ -635,7 +676,7 @@ describe("NewSpacePage", () => {
       target: { value: "1" },
     });
     fireEvent.change(screen.getByLabelText("Select Model"), {
-      target: { value: "gpt-4o" },
+      target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
       target: { value: "/home/nat/proj" },

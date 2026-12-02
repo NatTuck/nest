@@ -100,6 +100,11 @@ defmodule Nest.Models do
   @doc """
   Returns the merged list of all models (static + auto-discovered).
 
+  **One entry per `{provider, model}`**, sorted by provider then name. Two
+  providers serving the same model name are two entries: the name alone is not
+  an identity, and collapsing them let one provider's copy silently stand in for
+  another's.
+
   Models are returned as maps with string keys for JSON serialization:
     * `"name"` — Model name
     * `"provider"` — Provider name
@@ -385,9 +390,13 @@ defmodule Nest.Models do
   # a provider must be cleared before merging its new answer —
   # otherwise models from a provider that disappeared (or now fails)
   # would linger forever.
+  #
+  # The key is `{provider, name}` (see `query_provider/1`), so this removes
+  # exactly one provider's entries and leaves another provider's copy of a
+  # same-named model alone.
   defp drop_provider(scan, name) do
     auto_models =
-      Enum.reject(scan.auto_models, fn {_k, model} -> model.provider_name == name end)
+      Enum.reject(scan.auto_models, fn {{provider, _name}, _model} -> provider == name end)
 
     %{
       scan
@@ -420,7 +429,7 @@ defmodule Nest.Models do
     # belonging to providers no longer configured are dropped.
     auto_models =
       state.auto_models
-      |> Enum.filter(fn {_k, model} -> MapSet.member?(names, model.provider_name) end)
+      |> Enum.filter(fn {{provider, _name}, _model} -> MapSet.member?(names, provider) end)
       |> Map.new()
 
     context_limits = Map.take(state.context_limits, MapSet.to_list(names))
@@ -545,10 +554,12 @@ defmodule Nest.Models do
   # Query a single provider with **one** `/models` request: the
   # discovery pass extracts the model names, their context-limit
   # source + value, and their multi-modal input support from the same
-  # body. Returns `{models_map, limits_map}` where `models_map` has
-  # `%{name => %DotConfig.Model{}}` shape (each model carrying what
-  # the provider said about multi-modal input) and `limits_map` has
-  # `%{model_id => {source, limit}}` shape.
+  # body. Returns `{models_map, limits_map}` where `models_map` is keyed by
+  # `{provider_name, model_name}` — a model name alone is not an identity, and
+  # two providers serving the same name must both survive the merge — and has
+  # `%DotConfig.Model{}` values (each model carrying what the provider said about
+  # multi-modal input), and `limits_map` has `%{model_id => {source, limit}}`
+  # shape.
   #
   # Empty maps on failure (`ChatModel.list_models_with_metadata/1`
   # swallows transport errors and returns `[]`).
@@ -578,7 +589,7 @@ defmodule Nest.Models do
     models =
       entries
       |> Enum.map(fn entry ->
-        {entry.name,
+        {{provider.name, entry.name},
          %DotConfig.Model{
            name: entry.name,
            provider_name: provider.name,

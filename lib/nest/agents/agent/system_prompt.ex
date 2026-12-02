@@ -186,7 +186,7 @@ defmodule Nest.Agents.Agent.SystemPrompt do
 
   defp build_suffix(mounts, context_limit_info, name, identity, tools) do
     identity_section(name, identity.depth) <>
-      model_section(identity.model) <>
+      model_section(identity) <>
       tool_sections(tools, mounts, name) <>
       context_limit_section(context_limit_info)
   end
@@ -196,8 +196,12 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   # `file-read`'s description states the capability unconditionally — it is a
   # constant string, the same for every agent — so this is the only place an
   # agent is told whether *its own* model has it. The verdict is
-  # `MultiModal.input_support/2`'s, the same one `file-read`'s media gate reads,
+  # `MultiModal.input_support/3`'s, the same one `file-read`'s media gate reads,
   # so the prompt and the tool cannot disagree.
+  #
+  # Asked for the agent's `{provider, model}` pair, not its name: another
+  # provider may serve the same name and declare something else, and this
+  # sentence is about the endpoint the agent is talking to.
   #
   # Identity, not a tool reference: an agent with no tools still has a model, so
   # this is not gated on the tool list (unlike `tool_sections/3`).
@@ -205,12 +209,13 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   # A model *change* does not rebuild this section — the system message is
   # prefix-cache-visible — so it is announced instead, and the notice states this
   # same sentence (`Nest.Agents.Agent.ModelHandler`).
-  defp model_section(name) when is_binary(name) and name != "" do
+  defp model_section(%Identity{model: name, provider: provider})
+       when is_binary(name) and name != "" do
     "\n\nYour model is \"#{name}\". " <>
-      model_verdict_sentence(MultiModal.input_support(name, :image)) <> "\n"
+      model_verdict_sentence(MultiModal.input_support(provider, name, :image)) <> "\n"
   end
 
-  defp model_section(_name), do: ""
+  defp model_section(_identity), do: ""
 
   @doc """
   The sentence stating whether the model accepts image input.

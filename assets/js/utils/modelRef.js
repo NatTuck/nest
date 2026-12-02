@@ -1,0 +1,71 @@
+/**
+ * A model's identity in the browser: the `"provider/name"` reference string.
+ *
+ * Two providers may serve the same model name, so the name alone does not say
+ * which endpoint — or which capability claim — a selection means. The catalog
+ * (`Nest.Models.list/0`) carries one entry per `{provider, name}` pair, and this
+ * is that pair as one string.
+ *
+ * The spelling is the one the server already uses for a model reference:
+ * `models-list` prints `"provider/name"`, and `agents-spawn`'s `model` argument
+ * accepts it (`Nest.Agents.Agent.SubAgent`, split on the **first** slash so a
+ * model name that itself contains slashes survives). Provider names are
+ * therefore assumed not to contain a slash, exactly as they are there.
+ */
+
+/**
+ * The reference string for a model entry, or for a persisted model map
+ * (`{name, provider, thinking_level}`).
+ *
+ * A map with no provider yields its bare name: it can still be found when one
+ * provider serves that name, and is deliberately not found when several do
+ * (`findModel`), because picking one silently is the bug this identity removes.
+ */
+export function modelRef(model) {
+  if (!model?.name) return "";
+  return model.provider ? `${model.provider}/${model.name}` : model.name;
+}
+
+/**
+ * The catalog entry a reference names, or `undefined`.
+ *
+ * A `"provider/name"` reference matches that provider's entry and only that one.
+ * A bare name matches only when **exactly one** entry has it: several is
+ * `undefined`, which callers render as "nothing selected" and require the user
+ * to choose, rather than resolving to whichever entry came first.
+ */
+export function findModel(models, ref) {
+  const list = models || [];
+  if (!ref) return undefined;
+
+  const slash = ref.indexOf("/");
+
+  if (slash > 0) {
+    const provider = ref.slice(0, slash);
+    const name = ref.slice(slash + 1);
+    return list.find((m) => m.provider === provider && m.name === name);
+  }
+
+  const matches = list.filter((m) => m.name === ref);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/**
+ * The model name inside a reference, for the one case with no catalog entry to
+ * read it from: the New Space form's `gpt-4` fallback, offered when the catalog
+ * is empty. A reference's provider half is everything before the first slash.
+ */
+export function modelNameFromRef(ref) {
+  if (!ref) return "";
+  const slash = ref.indexOf("/");
+  return slash > 0 ? ref.slice(slash + 1) : ref;
+}
+
+/**
+ * The label a picker shows for an entry. The provider suffix is what makes two
+ * entries with the same model name tell themselves apart.
+ */
+export function modelLabel(model) {
+  if (!model?.name) return "";
+  return model.provider ? `${model.name} (${model.provider})` : model.name;
+}

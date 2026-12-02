@@ -42,6 +42,37 @@ function setup(overrides = {}) {
 }
 
 describe("EditAgentDialog", () => {
+  it("offers both providers' copies of a model name, and saves the chosen one", () => {
+    storeModels = [
+      {
+        name: "gpt-4o",
+        provider: "openai",
+        thinking_levels: ["off", "low", "medium", "high"],
+      },
+      { name: "gpt-4o", provider: "backup" },
+    ];
+
+    const { onSave } = setup();
+
+    expect(
+      screen.getByRole("option", { name: "gpt-4o (openai)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "gpt-4o (backup)" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "backup/gpt-4o" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    // The pair is the identity: the provider must be the chosen one, not the
+    // agent's current one.
+    expect(onSave).toHaveBeenCalledWith({
+      model: { name: "gpt-4o", provider: "backup", thinking_level: "medium" },
+    });
+  });
+
   it("has no working-directory field", () => {
     // A workspace is a *space* property (`spaces.workspace_path`), so the agent
     // dialog neither shows nor sends one.
@@ -52,7 +83,7 @@ describe("EditAgentDialog", () => {
   it("initializes from the current values", () => {
     setup();
     expect(screen.getByLabelText("Thinking Level").value).toBe("high");
-    expect(screen.getByLabelText("Model").value).toBe("gpt-4o");
+    expect(screen.getByLabelText("Model").value).toBe("openai/gpt-4o");
   });
 
   it("Reset reverts the form to the current values", () => {
@@ -84,7 +115,7 @@ describe("EditAgentDialog", () => {
   it("resets the thinking level when the model changes", () => {
     setup();
     fireEvent.change(screen.getByLabelText("Model"), {
-      target: { value: "claude-3-opus" },
+      target: { value: "anthropic-provider/claude-3-opus" },
     });
     expect(screen.getByLabelText("Thinking Level").value).toBe("medium");
   });
@@ -92,7 +123,7 @@ describe("EditAgentDialog", () => {
   it("falls back to the default thinking levels when the model has none", () => {
     setup();
     fireEvent.change(screen.getByLabelText("Model"), {
-      target: { value: "claude-3-opus" },
+      target: { value: "anthropic-provider/claude-3-opus" },
     });
     // "claude-3-opus" has no thinking_levels → DEFAULT_THINKING_LEVELS
     expect(screen.getByLabelText("Thinking Level").value).toBe("medium");

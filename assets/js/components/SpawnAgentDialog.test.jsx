@@ -58,7 +58,7 @@ const submit = () =>
 // A model is required, so every test that means to submit picks one first.
 const chooseModel = () =>
   fireEvent.change(screen.getByLabelText(/model/i), {
-    target: { value: "qwen3.5-plus" },
+    target: { value: "model-studio/qwen3.5-plus" },
   });
 
 beforeEach(() => {
@@ -97,6 +97,41 @@ describe("SpawnAgentDialog", () => {
     expect(screen.getByText(/Thinking level: medium/)).toBeInTheDocument();
   });
 
+  it("offers both providers' copies of a model name, and sends the chosen one", () => {
+    useStore.setState({
+      models: [
+        { name: "qwen3.5-plus", provider: "model-studio" },
+        { name: "qwen3.5-plus", provider: "mirror" },
+      ],
+    });
+
+    renderDialog();
+
+    expect(
+      screen.getByRole("option", { name: "qwen3.5-plus (model-studio)" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("option", { name: "qwen3.5-plus (mirror)" }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/model/i), {
+      target: { value: "mirror/qwen3.5-plus" },
+    });
+    submit();
+
+    expect(spawnAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: {
+          name: "qwen3.5-plus",
+          provider: "mirror",
+          thinking_level: "medium",
+        },
+      }),
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
   it("will not submit without a model, and says why", () => {
     renderDialog();
 
@@ -115,7 +150,7 @@ describe("SpawnAgentDialog", () => {
     renderDialog();
 
     fireEvent.change(screen.getByLabelText(/model/i), {
-      target: { value: "qwen3.5-plus" },
+      target: { value: "model-studio/qwen3.5-plus" },
     });
     submit();
 
@@ -146,7 +181,7 @@ describe("SpawnAgentDialog", () => {
       target: { value: "programmer" },
     });
     fireEvent.change(screen.getByLabelText(/model/i), {
-      target: { value: "qwen3.5-plus" },
+      target: { value: "model-studio/qwen3.5-plus" },
     });
 
     submit();

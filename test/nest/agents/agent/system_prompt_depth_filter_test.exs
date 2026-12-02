@@ -50,7 +50,7 @@ defmodule Nest.Agents.Agent.SystemPromptDepthFilterTest do
       Mounts.new(nil, nil),
       {nil, nil},
       name,
-      %SystemPrompt.Identity{depth: depth, model: nil}
+      %SystemPrompt.Identity{depth: depth, provider: nil, model: nil}
     )
   end
 

@@ -43,10 +43,26 @@ defmodule Nest.ChatModel do
   def model_name(model) when is_map(model), do: model[:name] || model["name"]
 
   @doc """
+  The provider a persisted or hand-built model map carries, or `nil`.
+
+  The other half of a model's identity: `{provider, name}` is what a model
+  *is*, because two providers may serve the same name and only the pair says
+  which endpoint — and which capability claim — an agent means. Same two
+  spellings as `model_name/1`, and `nil` when the map names no provider.
+  """
+  @spec model_provider(map() | nil) :: String.t() | nil
+  def model_provider(nil), do: nil
+  def model_provider(model) when is_map(model), do: model[:provider] || model["provider"]
+
+  @doc """
   Creates a client config for the given model specification.
 
   Options:
-    - :model - Model name (searches all providers)
+    - :model - Model name. With `:provider`, that provider's model — never
+      another provider's copy of the same name. Without it, the model is
+      resolved only when exactly one provider serves the name; several is a
+      `ModelNotFoundError` naming them, because picking one silently is how an
+      agent pinned to one endpoint ends up on another.
     - :provider - Provider name (uses auto-discovery or first model)
     - :tag - Provider tag (searches providers by tag, uses first match)
 
@@ -66,10 +82,17 @@ defmodule Nest.ChatModel do
 
     result =
       cond do
-        model_name = opts[:model] -> find_by_model(all_models, config, model_name)
-        provider_name = opts[:provider] -> find_by_provider(config, provider_name)
-        tag = opts[:tag] -> find_by_tag(config, tag)
-        true -> {:error, %ArgumentError{message: "Must specify :model, :provider, or :tag"}}
+        model_name = opts[:model] ->
+          find_by_model(all_models, config, model_name, opts[:provider])
+
+        provider_name = opts[:provider] ->
+          find_by_provider(config, provider_name)
+
+        tag = opts[:tag] ->
+          find_by_tag(config, tag)
+
+        true ->
+          {:error, %ArgumentError{message: "Must specify :model, :provider, or :tag"}}
       end
 
     case result do
@@ -143,6 +166,7 @@ defmodule Nest.ChatModel do
       base_url: structure.chat_base_url,
       api_key: api_key,
       model: actual,
+      provider: provider.name,
       first_byte_timeout: first_byte_timeout_ms(provider),
       stream_idle_timeout: stream_idle_timeout_ms(provider),
       probe_base_url: provider.probe_base_url
@@ -159,6 +183,7 @@ defmodule Nest.ChatModel do
       base_url: structure.chat_base_url,
       api_key: api_key,
       model: actual,
+      provider: provider.name,
       first_byte_timeout: first_byte_timeout_ms(provider),
       stream_idle_timeout: stream_idle_timeout_ms(provider),
       probe_base_url: provider.probe_base_url
@@ -178,17 +203,45 @@ defmodule Nest.ChatModel do
 
   # Private functions
 
-  defp find_by_model(all_models, config, model_name) do
-    model = Enum.find(all_models, fn m -> m["name"] == model_name end)
+  defp find_by_model(all_models, config, model_name, provider_name) do
+    case matching_models(all_models, model_name, provider_name) do
+      [model] ->
+        case DotConfig.get_provider(config, model["provider"]) do
+          nil ->
+            {:error, ProviderNotFoundError.exception("Provider not found: #{model["provider"]}")}
 
-    if model do
-      provider_name = model["provider"]
-      provider = DotConfig.get_provider(config, provider_name)
-      build_client_config(provider, model_name)
-    else
-      {:error, ModelNotFoundError.exception("Model not found: #{model_name}")}
+          provider ->
+            build_client_config(provider, model_name)
+        end
+
+      [] ->
+        {:error,
+         ModelNotFoundError.exception("Model not found: #{model_ref(model_name, provider_name)}")}
+
+      several ->
+        {:error,
+         ModelNotFoundError.exception(
+           "Model #{inspect(model_name)} is served by several providers " <>
+             "(#{Enum.map_join(several, ", ", & &1["provider"])}); " <>
+             "specify one as \"provider/#{model_name}\""
+         )}
     end
   end
+
+  # A model's identity is `{provider, name}`. A caller that names a provider gets
+  # exactly that provider's model — never another provider's copy of the same
+  # name, which is how an agent pinned to one endpoint used to end up on a
+  # different one. A caller that names only a name is answered only when exactly
+  # one provider serves it; several is a refusal, not a silent pick.
+  defp matching_models(all_models, model_name, nil),
+    do: Enum.filter(all_models, &(&1["name"] == model_name))
+
+  defp matching_models(all_models, model_name, provider_name) do
+    Enum.filter(all_models, &(&1["name"] == model_name and &1["provider"] == provider_name))
+  end
+
+  defp model_ref(model_name, nil), do: model_name
+  defp model_ref(model_name, provider_name), do: "#{provider_name}/#{model_name}"
 
   defp find_by_provider(config, provider_name) do
     provider = DotConfig.get_provider(config, provider_name)

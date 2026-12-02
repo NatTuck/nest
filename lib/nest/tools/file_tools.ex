@@ -279,9 +279,11 @@ defmodule Nest.Tools.FileTools do
   # support, and the caller is told which of the two it is because the remedies
   # differ.
   #
-  # The verdict itself is `Nest.Models.MultiModal.input_support/2`, which the
+  # The verdict itself is `Nest.Models.MultiModal.input_support/3`, which the
   # system prompt reads too: the agent is told what its own model accepts, and
-  # the two must not be able to disagree.
+  # the two must not be able to disagree. It is asked for the `{provider, model}`
+  # pair the agent is actually talking to — a same-named model on another
+  # provider may declare something different.
   defp check_media_input(modality, context) do
     case media_model(context) do
       nil ->
@@ -289,8 +291,8 @@ defmodule Nest.Tools.FileTools do
          "file-read cannot attach #{modality} data: this agent's model is not known, " <>
            "so Nest cannot tell whether it accepts #{modality} input."}
 
-      model ->
-        case MultiModal.input_support(model, modality) do
+      {provider, model} ->
+        case MultiModal.input_support(provider, model, modality) do
           :supported -> :ok
           :unsupported -> {:error, media_unsupported_error(model, modality)}
           :unknown -> {:error, media_unknown_error(model, modality)}
@@ -300,8 +302,12 @@ defmodule Nest.Tools.FileTools do
 
   defp media_model(context) do
     case Map.get(context, :client_config) do
-      %{model: model} when is_binary(model) and model != "" -> model
-      _ -> nil
+      %{model: model, provider: provider}
+      when is_binary(model) and model != "" and is_binary(provider) and provider != "" ->
+        {provider, model}
+
+      _ ->
+        nil
     end
   end
 

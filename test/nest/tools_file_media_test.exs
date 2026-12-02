@@ -30,8 +30,11 @@ defmodule Nest.ToolsFileMediaTest do
     {:ok, workspace: workspace}
   end
 
+  # The client config carries the model's identity, `{provider, name}`: the
+  # capability verdict is looked up for that pair, and every catalog stub here
+  # uses provider `"local"`.
   defp ctx(model) do
-    %{client_config: %ClientConfig{model: model}, tool_call_id: "call_1"}
+    %{client_config: %ClientConfig{model: model, provider: "local"}, tool_call_id: "call_1"}
   end
 
   defp stub_catalog(models), do: Mimic.stub(Nest.Models, :list, fn -> models end)

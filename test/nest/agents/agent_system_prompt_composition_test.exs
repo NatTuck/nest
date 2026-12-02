@@ -182,7 +182,7 @@ defmodule Nest.Agents.AgentSystemPromptCompositionTest do
 
     test "falls back to the 128k default when no config and no Models cache hit" do
       # MiniMax-M2.5 exists in the test config but has no
-      # `context-limit` set, so `configured_context_limit/1`
+      # `context-limit` set, so `configured_context_limit/2`
       # returns nil. The Models GenServer's cache only knows
       # about models from the mocked `/models` responses;
       # without a hit there, the context-limit resolution falls
@@ -198,7 +198,7 @@ defmodule Nest.Agents.AgentSystemPromptCompositionTest do
 
       {pid, _agent_id} =
         start_agent(%{
-          model: %{name: "MiniMax-M2.5"},
+          model: %{name: "MiniMax-M2.5", provider: "model-studio"},
           vocation_id: vocation.id
         })
 
@@ -404,6 +404,24 @@ defmodule Nest.Agents.AgentSystemPromptCompositionTest do
       # tool-less test above), so the model sentence follows the identity line.
       assert prompt =~ "That may change when cloned.\n\n\nYour model is \"text-model\"."
     end
+
+    test "states the verdict for the provider the agent runs on, not another provider's" do
+      # Two providers serve one model name and disagree about it. The sentence
+      # is about the endpoint the agent talks to, so the pair decides — a claim
+      # from the other provider is not evidence about this one.
+      stub_catalog([
+        %{"name" => "shared", "provider" => "images", "multi_modal" => %{"input" => ["image"]}},
+        %{"name" => "shared", "provider" => "text", "multi_modal" => %{"input" => []}}
+      ])
+
+      vocation = tool_vocation("ModelSectionProvider")
+      mounts = Mounts.new(nil, nil)
+
+      assert compose_with(vocation, mounts, "shared", "images") =~ "It accepts image input"
+
+      assert compose_with(vocation, mounts, "shared", "text") =~
+               "It declares text-only input, so `file-read` refuses an image."
+    end
   end
 
   # Compose the prompt for a tool-capable vocation on `backend`, with the
@@ -414,14 +432,16 @@ defmodule Nest.Agents.AgentSystemPromptCompositionTest do
     compose_with(vocation, Mounts.new(nil, nil, backend, nil, network_access))
   end
 
-  defp compose_with(vocation, mounts, model \\ nil) do
+  # The model's identity is `{provider, name}`; every catalog stub in this file
+  # uses provider `"p"`, so that is the default here.
+  defp compose_with(vocation, mounts, model \\ nil, provider \\ "p") do
     {prompt, _tools, _vocation} =
       SystemPrompt.compose_vocation_config(
         vocation,
         mounts,
         {nil, nil},
         "agent",
-        %SystemPrompt.Identity{depth: 0, model: model}
+        %SystemPrompt.Identity{depth: 0, provider: provider, model: model}
       )
 
     prompt

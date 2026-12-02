@@ -14,6 +14,10 @@ defmodule Nest.Agents.Agent.ConfigTest do
   `ClientConfig` is asserted end-to-end by
   `Nest.Agents.Agent.ModelNoticeTest` ("a thinking-only edit appends
   nothing, and is still a real edit").
+
+  The per-model readers are addressed by the model's `{provider, name}`
+  identity, so a name two providers serve cannot resolve to the wrong
+  provider's config; that is covered in "model identity" below.
   """
 
   use ExUnit.Case, async: true
@@ -65,7 +69,7 @@ defmodule Nest.Agents.Agent.ConfigTest do
 
       {:ok,
        %{
-         models: %{"test-model" => model},
+         models: %{{"test-provider", "test-model"} => model},
          providers: %{"test-provider" => provider},
          default_thinking_effort: global_effort
        }}
@@ -144,5 +148,88 @@ defmodule Nest.Agents.Agent.ConfigTest do
 
       assert Agent.Config.configured_async_message_max_tokens() == 8_000
     end
+  end
+
+  describe "model identity" do
+    test "the per-model readers resolve the named provider, not a same-named model" do
+      Mimic.stub(Nest.DotConfig, :load, fn -> shared_name_config() end)
+
+      assert Agent.Config.configured_context_limit("a", "shared") == 1_000
+      assert Agent.Config.configured_context_limit("b", "shared") == 2_000
+      assert Agent.Config.configured_thinking_effort("a", "shared") == :low
+      assert Agent.Config.configured_thinking_effort("b", "shared") == :high
+
+      # A provider that does not define the model is `nil`, never the other
+      # provider's value, and half an identity answers nothing.
+      assert Agent.Config.configured_context_limit("c", "shared") == nil
+      assert Agent.Config.configured_thinking_effort("c", "shared") == nil
+      assert Agent.Config.configured_context_limit(nil, "shared") == nil
+      assert Agent.Config.configured_thinking_effort("a", nil) == nil
+    end
+
+    test "create_client_config/1 keeps the model's provider" do
+      # The map the channel and the row carry is `{name, provider,
+      # thinking_level}`; the provider must reach the client config, or the
+      # agent talks to whichever provider the catalog happened to merge last.
+      assert {:ok, client_config} =
+               Agent.Config.create_client_config(%{
+                 name: "qwen3.5-plus",
+                 provider: "model-studio"
+               })
+
+      assert client_config.model == "qwen3.5-plus"
+      assert client_config.provider == "model-studio"
+    end
+
+    test "create_client_config/1 refuses a bare name several providers serve" do
+      Mimic.stub(Nest.Models, :list, fn ->
+        [
+          model_entry("shared", "a"),
+          model_entry("shared", "b")
+        ]
+      end)
+
+      Mimic.stub(Nest.DotConfig, :load, fn -> shared_name_config() end)
+
+      assert {:error, %Nest.ChatModel.ModelNotFoundError{message: msg}} =
+               Agent.Config.create_client_config(%{name: "shared"})
+
+      assert msg =~ "several providers"
+    end
+  end
+
+  # Two providers defining one model name, with different per-model config.
+  defp shared_name_config do
+    {:ok,
+     %{
+       providers: %{
+         "a" => %Nest.DotConfig.Provider{name: "a"},
+         "b" => %Nest.DotConfig.Provider{name: "b"}
+       },
+       models: %{
+         {"a", "shared"} => %Nest.DotConfig.Model{
+           name: "shared",
+           provider_name: "a",
+           context_limit: 1_000,
+           thinking_effort: :low
+         },
+         {"b", "shared"} => %Nest.DotConfig.Model{
+           name: "shared",
+           provider_name: "b",
+           context_limit: 2_000,
+           thinking_effort: :high
+         }
+       }
+     }}
+  end
+
+  defp model_entry(name, provider) do
+    %{
+      "name" => name,
+      "provider" => provider,
+      "context_limit" => nil,
+      "multi_modal" => nil,
+      "thinking_levels" => []
+    }
   end
 end

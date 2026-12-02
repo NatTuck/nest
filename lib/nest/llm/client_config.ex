@@ -22,12 +22,18 @@ defmodule Nest.LLM.ClientConfig do
   (e.g. an Olla-shaped discovery endpoint separate from the
   OpenAI-compatible chat endpoint). Defaults to `nil`; discovery
   then reuses `base_url`.
+
+  `provider` is the provider's name, and `model` its model id. Together they are
+  the model's identity: two providers may serve the same model name and disagree
+  about what it accepts, so a capability answer keyed on the name alone would be
+  about whichever provider happened to win a merge (`Nest.Models.MultiModal`).
   """
 
   defstruct client: nil,
             base_url: nil,
             api_key: nil,
             model: nil,
+            provider: nil,
             first_byte_timeout: nil,
             stream_idle_timeout: nil,
             probe_base_url: nil,
@@ -38,6 +44,7 @@ defmodule Nest.LLM.ClientConfig do
           base_url: String.t() | nil,
           api_key: String.t() | nil,
           model: String.t() | nil,
+          provider: String.t() | nil,
           first_byte_timeout: non_neg_integer() | nil,
           stream_idle_timeout: non_neg_integer() | nil,
           probe_base_url: String.t() | nil,

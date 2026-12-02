@@ -249,6 +249,7 @@ defmodule Nest.Agents.Agent.Init do
         Map.get(attrs, :name, ""),
         %SystemPrompt.Identity{
           depth: Map.get(attrs, :depth, 0),
+          provider: ChatModel.model_provider(model),
           model: ChatModel.model_name(model)
         }
       )
@@ -607,11 +608,11 @@ defmodule Nest.Agents.Agent.Init do
           (String.t() | nil, String.t() | nil -> {atom(), pos_integer()} | nil)
         ) :: {non_neg_integer(), atom()}
   def initial_context_limit(model, cache_lookup \\ &Nest.Models.context_limit/2) do
-    provider = model[:provider] || model["provider"]
+    provider = ChatModel.model_provider(model)
     model_name = ChatModel.model_name(model)
 
     context_limit_layer(
-      fn -> Config.configured_context_limit(model_name) end,
+      fn -> Config.configured_context_limit(provider, model_name) end,
       fn -> cache_lookup.(provider, model_name) end,
       fn -> Config.configured_provider_default_context_limit(provider) end
     )

@@ -159,7 +159,11 @@ defmodule Nest.Persistence.AgentCompaction do
         ),
         {limit, source},
         agent.name,
-        %SystemPrompt.Identity{depth: agent.depth || 0, model: ChatModel.model_name(agent.model)}
+        %SystemPrompt.Identity{
+          depth: agent.depth || 0,
+          provider: ChatModel.model_provider(agent.model),
+          model: ChatModel.model_name(agent.model)
+        }
       )
 
     system_prompt
@@ -168,11 +172,9 @@ defmodule Nest.Persistence.AgentCompaction do
   defp summarizer_model(agent, opts) do
     case normalize_model(opts[:model]) do
       nil -> agent.model
-      model -> Map.put_new(model, "provider", provider_of(agent.model))
+      model -> Map.put_new(model, "provider", ChatModel.model_provider(agent.model))
     end
   end
-
-  defp provider_of(model), do: model[:provider] || model["provider"]
 
   defp normalize_model(nil), do: nil
 
@@ -232,7 +234,7 @@ defmodule Nest.Persistence.AgentCompaction do
   end
 
   defp build_client(model) do
-    provider_name = provider_of(model)
+    provider_name = ChatModel.model_provider(model)
     model_name = ChatModel.model_name(model)
 
     with {:ok, dotconfig} <- DotConfig.load(),

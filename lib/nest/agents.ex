@@ -13,6 +13,7 @@ defmodule Nest.Agents do
   alias Nest.Agents.PersistedAgent
   alias Nest.Agents.Visibility
   alias Nest.DotConfig
+  alias Nest.DotConfig.ModelIndex
   alias Nest.Notes
   alias Nest.Persistence
   alias Nest.Vocations
@@ -94,22 +95,35 @@ defmodule Nest.Agents do
     Keyword.get(opts, :name) || Supervisor.generate_unique_name_for_space(space_id)
   end
 
-  defp enrich_model(%{provider: _} = model), do: model
+  # Fill in the provider a caller left off, from the model's identity.
+  #
+  # A model is identified by `{provider, name}`, so a name alone resolves only
+  # when exactly one provider serves it. Several is deliberately left alone:
+  # `ChatModel` then refuses the ambiguous reference, the agent starts in
+  # `:model_missing`, and the reason names the providers that serve it. Picking
+  # one here would silently run the agent on an endpoint the caller did not
+  # choose — which is the bug this whole identity exists to remove.
+  defp enrich_model(model) when is_map(model) do
+    name = model[:name] || model["name"]
+    provider = model[:provider] || model["provider"]
 
-  defp enrich_model(%{name: name} = model) when is_binary(name) do
+    if is_binary(name) and provider == nil, do: fill_provider(model, name), else: model
+  end
+
+  defp enrich_model(model), do: model
+
+  defp fill_provider(model, name) do
     case DotConfig.load() do
       {:ok, config} ->
-        case DotConfig.get_model(config, name) do
-          nil -> model
-          %{provider_name: provider} -> Map.put(model, :provider, provider)
+        case ModelIndex.named(config, name) do
+          [%{provider_name: provider}] -> Map.put(model, :provider, provider)
+          _ -> model
         end
 
       _ ->
         model
     end
   end
-
-  defp enrich_model(model), do: model
 
   @doc """
   Gets the public info of an agent by its `{space_id, name}`.

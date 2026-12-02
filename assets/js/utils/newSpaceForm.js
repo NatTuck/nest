@@ -3,6 +3,8 @@
  * keep the page component under the source-line cap.
  */
 
+import { findModel } from "./modelRef";
+
 export const DEFAULT_THINKING_LEVELS = [
   "off",
   "low",
@@ -50,9 +52,13 @@ export function sandboxBackendHelp(backend) {
 /**
  * Resolve the thinking-level options for the selected model. Uses the
  * model's `thinking_levels` when present, else the full default set.
+ *
+ * `selectedModel` is the model `<select>`'s value, which is a `modelRef` —
+ * `"provider/name"` — because the same model name can come from two providers
+ * and only the pair identifies one.
  */
 export function resolveThinkingOptions(models, selectedModel) {
-  const selectedModelData = models.find((m) => m.name === selectedModel);
+  const selectedModelData = findModel(models, selectedModel);
   return selectedModelData?.thinking_levels?.length
     ? selectedModelData.thinking_levels
     : DEFAULT_THINKING_LEVELS;
@@ -65,7 +71,8 @@ export function resolveThinkingOptions(models, selectedModel) {
  * @param {object} params
  * @param {string} params.name — the space name input.
  * @param {string} params.selectedBlueprint — the blueprint `<select>` value.
- * @param {string} params.selectedModel — the model `<select>` value.
+ * @param {string} params.selectedModel — the model `<select>` value, a
+ *   `modelRef` (`"provider/name"`).
  * @param {string} params.sandboxBackend — the sandbox `<select>` value.
  * @param {boolean} params.requiresWorkspace — whether the selected
  *   blueprint's root vocation expects a workspace.
