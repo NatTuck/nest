@@ -76,8 +76,10 @@ defmodule Nest.Agents.Agent.Config do
     else
       case DotConfig.load() do
         {:ok, config} ->
-          model_effort(config, ChatModel.resolve_provider(model), ChatModel.model_name(model)) ||
-            provider_effort(config, ChatModel.resolve_provider(model)) ||
+          provider = ChatModel.resolve_provider(model)
+
+          model_effort(config, provider, ChatModel.model_name(model)) ||
+            provider_effort(config, provider) ||
             DotConfig.default_thinking_effort(config) ||
             DotConfig.default_thinking_effort()
 

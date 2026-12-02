@@ -205,6 +205,15 @@ defmodule Nest.Models.MultiModalTest do
       assert MultiModal.input_support("a", "", :image) == :unknown
     end
 
+    test "answers unknown when the catalog cannot be asked" do
+      # The two readers run where a crash is not an option — prompt composition
+      # in `Agent.init/1` and the compaction path, and a `file-read` tool call —
+      # so a catalog that is down is "nothing declares this", not an exit.
+      Mimic.stub(Nest.Models, :list, fn -> exit(:timeout) end)
+
+      assert MultiModal.input_support("a", "m", :image) == :unknown
+    end
+
     test "does not answer for a model name another provider serves" do
       # The whole point of the pair: two providers may disagree about one name,
       # and a capability claim from the other one is not about this endpoint.

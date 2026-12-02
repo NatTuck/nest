@@ -62,7 +62,11 @@ defmodule Nest.Agents.AgentContextLimitTest do
     {pid, agent_name}
   end
 
-  test "uses the cached discovered context-limit when no config value is set" do
+  test "uses the cached discovered context-limit, asked for the provider the name resolves to" do
+    # The model map names no provider, so every tier has to resolve one through
+    # the catalog first: asking about `nil` dropped the per-model limit and the
+    # provider default, and the agent silently budgeted against the 128k floor
+    # instead of the cache's answer.
     test_pid = self()
 
     agent_name = "probe-anthropic-#{System.unique_integer([:positive])}"
@@ -70,31 +74,6 @@ defmodule Nest.Agents.AgentContextLimitTest do
     {pid, _} =
       start_probe_agent(%{
         name: agent_name,
-        model: %{name: "claude-3-opus-20240229"},
-        context_limit_lookup: fn _provider, model_name ->
-          send(test_pid, {:cache_lookup, model_name})
-          {:openrouter, 200_000}
-        end
-      })
-
-    info = Agent.get_public_info(pid, 1_000)
-    assert info.context_limit == 200_000
-    assert info.context_limit_source == :openrouter
-    assert_received {:cache_lookup, "claude-3-opus-20240229"}
-
-    Agent.terminate(pid)
-  end
-
-  test "resolves the provider a name-only row maps to before asking the cache" do
-    # A row persisted without a provider still names one through the catalog.
-    # Every tier must ask about *that* provider: asking about `nil` dropped the
-    # per-model limit and the provider default, and the agent silently budgeted
-    # against the 128k floor instead.
-    test_pid = self()
-
-    {pid, _} =
-      start_probe_agent(%{
-        name: "probe-name-only-#{System.unique_integer([:positive])}",
         model: %{name: "claude-3-opus-20240229"},
         context_limit_lookup: fn provider, model_name ->
           send(test_pid, {:cache_lookup, provider, model_name})

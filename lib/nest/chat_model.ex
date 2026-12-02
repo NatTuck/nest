@@ -76,9 +76,11 @@ defmodule Nest.ChatModel do
   identity: such a row resolves here on every read, so a scan that later adds a
   *second* provider for its name turns this answer to `nil` while the running
   agent keeps the provider its client config was built with. The prompt then
-  describes the pair the catalog cannot name. Re-picking the model (or a
-  restart, which rebuilds both) clears it; backfilling the row's provider on
-  load is the durable fix and is not part of this change.
+  describes the pair the catalog cannot name. Re-picking the model clears it; a
+  restart of the same row resolves the ambiguity exactly as this function does,
+  so it starts in `:model_missing` rather than with a prompt that disagrees with
+  its client config. Backfilling the row's provider on start is the durable fix
+  and is not part of this change.
   """
   @spec resolve_provider(map() | nil) :: String.t() | nil
   def resolve_provider(model) do

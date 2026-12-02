@@ -163,12 +163,6 @@ defmodule Nest.Models.MultiModal do
 
   def input_support(_provider, _model_name, _modality), do: :unknown
 
-  # `Nest.Models.list_or_empty/0` is the "ask the catalog, tolerate absence"
-  # seam; `:unknown` is the honest answer to "the catalog cannot be asked" — it
-  # is the same value as "no entry declares this", and both readers already treat
-  # it as "do not claim support": `FileTools` refuses an image on anything but
-  # `:supported`, and the prompt says nothing declares it.
-
   # The input modalities one merged catalog entry declares, or `nil` when it
   # declares none. `%{"input" => []}` is a declaration of no input modalities at
   # all, so it is `[]` here rather than `nil`.
