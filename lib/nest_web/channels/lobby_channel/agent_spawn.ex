@@ -27,6 +27,12 @@ defmodule NestWeb.LobbyChannel.AgentSpawn do
   nothing is the create path's behaviour too (`Agents.enrich_model/1` leaves an
   unknown name alone), and the client only offers names from the catalogue.
 
+  A model is identified by `{provider, name}`, and the payload carries both. A
+  name the catalogue serves from several providers, with no provider to choose
+  between them, is **not** resolved: the agent starts in `:model_missing` rather
+  than on whichever provider happened to come first. That is why the pickers
+  send `provider` with every model — the client is not guessing.
+
   The blueprint's `spawnable_vocations` whitelist is **not** consulted, on
   purpose: it constrains what an *agent* may spawn (`SpawnVocation.resolve/2`),
   and a manual spawn is the space's owner acting.

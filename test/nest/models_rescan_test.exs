@@ -53,25 +53,42 @@ defmodule Nest.ModelsRescanTest do
     %Model{name: name, provider_name: provider, context_limit: nil, multi_modal: nil}
   end
 
+  # One provider's answer: its models map, keyed by `{provider, name}`. The key
+  # is a model's identity — a name alone is not one, so two providers serving the
+  # same name are two entries.
+  defp answer(provider, names), do: Map.new(names, &{{provider, &1}, model(&1, provider)})
+
   describe "provider results" do
     test "merges each provider's answer and finishes on the last" do
       state =
         state(scan(["a", "b"]))
-        |> handle_result("a", %{"a-model" => model("a-model", "a")}, %{"a" => %{}})
+        |> handle_result("a", answer("a", ["a-model"]), %{"a" => %{}})
 
       # First answer ends with provider "b" still pending: scan stays
       # active, accumulator holds what we have.
       assert state.scan.pending == MapSet.new(["b"])
-      assert Map.keys(state.scan.auto_models) == ["a-model"]
+      assert Map.keys(state.scan.auto_models) == [{"a", "a-model"}]
 
       state =
         state
-        |> handle_result("b", %{"b-model" => model("b-model", "b")}, %{"b" => %{}})
+        |> handle_result("b", answer("b", ["b-model"]), %{"b" => %{}})
 
       # Last answer folds the accumulator into the canonical fields
       # and ends the scan.
       assert state.scan == nil
-      assert Map.keys(state.auto_models) |> Enum.sort() == ["a-model", "b-model"]
+      assert Map.keys(state.auto_models) |> Enum.sort() == [{"a", "a-model"}, {"b", "b-model"}]
+    end
+
+    test "keeps the same model name from two providers as two entries" do
+      # The provider that answers last must not overwrite the other's copy: that
+      # was the collapse that made a second provider serving an already-known
+      # model name invisible.
+      state =
+        state(scan(["a", "b"]))
+        |> handle_result("a", answer("a", ["m"]), %{"a" => %{}})
+        |> handle_result("b", answer("b", ["m"]), %{"b" => %{}})
+
+      assert state.auto_models |> Map.keys() |> Enum.sort() == [{"a", "m"}, {"b", "m"}]
     end
 
     test "ignores a result nothing is waiting for" do
@@ -80,7 +97,7 @@ defmodule Nest.ModelsRescanTest do
 
       assert {:noreply, ^idle} =
                Models.handle_info(
-                 {:models_provider_result, "a", %{"m" => model("m", "a")}, %{}},
+                 {:models_provider_result, "a", answer("a", ["m"]), %{}},
                  idle
                )
 
@@ -89,7 +106,7 @@ defmodule Nest.ModelsRescanTest do
 
       assert {:noreply, ^active} =
                Models.handle_info(
-                 {:models_provider_result, "ghost", %{"g" => model("g", "ghost")}, %{}},
+                 {:models_provider_result, "ghost", answer("ghost", ["g"]), %{}},
                  active
                )
     end
@@ -100,7 +117,7 @@ defmodule Nest.ModelsRescanTest do
       log =
         capture_log(fn ->
           state =
-            state(scan(["a"], %{"stale" => model("stale", "a")}, %{"a" => %{"stale" => :x}}))
+            state(scan(["a"], answer("a", ["stale"]), %{"a" => %{"stale" => :x}}))
             |> handle_failure("a", :timeout)
 
           # A failure counts as progress: the scan ends even though no
@@ -122,14 +139,14 @@ defmodule Nest.ModelsRescanTest do
         state(
           scan(
             ["a"],
-            %{"old" => model("old", "a"), "keep" => model("keep", "other")},
+            Map.merge(answer("a", ["old"]), answer("other", ["keep"])),
             %{"a" => %{"old" => :limit}}
           )
         )
-        |> handle_result("a", %{"new" => model("new", "a")}, %{"a" => %{"new" => :limit}})
+        |> handle_result("a", answer("a", ["new"]), %{"a" => %{"new" => :limit}})
 
       # "old" (same provider) is gone; "keep" (another provider) survives.
-      assert Map.keys(state.auto_models) |> Enum.sort() == ["keep", "new"]
+      assert Map.keys(state.auto_models) |> Enum.sort() == [{"a", "new"}, {"other", "keep"}]
       assert state.context_limits == %{"a" => %{"new" => :limit}}
     end
   end
@@ -142,7 +159,7 @@ defmodule Nest.ModelsRescanTest do
       timer = Process.send_after(self(), :deadline_should_be_cancelled, 2_000)
       state = state(scan(["a"], %{}, %{}, timer: timer))
 
-      _ = handle_result(state, "a", %{"m" => model("m", "a")}, %{"a" => %{}})
+      _ = handle_result(state, "a", answer("a", ["m"]), %{"a" => %{}})
 
       assert Process.read_timer(timer) == false
     end
@@ -160,10 +177,10 @@ defmodule Nest.ModelsRescanTest do
       state = state(scan(["a"], %{}, %{}, deadline_fired: true))
 
       state =
-        handle_result(state, "a", %{"m" => model("m", "a")}, %{"a" => %{}})
+        handle_result(state, "a", answer("a", ["m"]), %{"a" => %{}})
 
       assert state.scan == nil
-      assert Map.keys(state.auto_models) == ["m"]
+      assert Map.keys(state.auto_models) == [{"a", "m"}]
     end
 
     test "a deadline with no active scan is a no-op" do

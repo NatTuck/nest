@@ -3,7 +3,9 @@ defmodule Nest.DotConfig.Model do
   Model configuration struct.
 
   One entry of a provider's `models` list (`[[providers.<name>.models]]`), or of
-  the flat `config.models` map `Nest.DotConfig.load/0` returns.
+  the flat `config.models` map `Nest.DotConfig.load/0` returns — which is keyed
+  by `{provider_name, name}`, because two providers may serve the same model
+  name and the name alone is not an identity.
 
   `context_limit` is the model's context window when the config names it;
   `nil` means "not known here", which leaves the provider's

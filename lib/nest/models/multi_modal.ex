@@ -27,12 +27,12 @@ defmodule Nest.Models.MultiModal do
   authoritative and is never overwritten by a differing discovery
   answer.
 
-  `input_support/2` is the *reader* of that vocabulary for a model the
-  runtime only knows by name: it answers the same three states for a
-  merged catalog entry, and it is the one place both readers of the answer
-  go through — `file-read`'s media gate, which refuses an image on
-  anything but `:supported`, and the system prompt's model section, which
-  states the verdict to the agent.
+  `input_support/3` is the *reader* of that vocabulary for a model the runtime
+  knows by its `{provider, name}` pair: it answers the same three states for a
+  merged catalog entry, and it is the one place both readers of the answer go
+  through — `file-read`'s media gate, which refuses an image on anything but
+  `:supported`, and the system prompt's model section, which states the verdict
+  to the agent.
   """
 
   alias Nest.DotConfig.Provider
@@ -104,40 +104,37 @@ defmodule Nest.Models.MultiModal do
   When static config has no entry at all, `model` *is* the
   auto-discovered entry and already carries the detected value, so the
   first clause covers it. Otherwise the fill-in is looked up for this
-  model's own {provider, name} pair — the key the context-limit cache
-  uses — so a same-named model discovered under a *different* provider
-  cannot contribute a capability this one lacks.
+  model's own `{provider, name}` key — the same identity the
+  context-limit cache uses — so a same-named model discovered under a
+  *different* provider cannot contribute a capability this one lacks.
   """
   @spec effective(map(), map()) :: map() | nil
   def effective(%{multi_modal: static}, _auto) when static != nil, do: static
 
   def effective(model, auto) do
-    case Map.get(auto, model.name) do
-      %{provider_name: provider, multi_modal: detected} ->
-        if provider == model.provider_name, do: detected, else: nil
-
-      _ ->
-        nil
+    case Map.get(auto, {model.provider_name, model.name}) do
+      %{multi_modal: detected} -> detected
+      _ -> nil
     end
   end
 
   @doc """
-  What the merged catalog declares about `modality` input for the model named
-  `model_name`: `:supported`, `:unsupported` or `:unknown`.
+  What the merged catalog declares about `modality` input for `provider`'s model
+  named `model_name`: `:supported`, `:unsupported` or `:unknown`.
 
   It is a catalog lookup rather than a field read because the persisted model is
   `%{name, provider, thinking_level}` — `multi_modal` is not on the row — so a
-  caller holding an agent's model has only its name.
+  caller holding an agent's model has to ask.
 
-  Matched on **name alone**: the callers hold a name and no provider
-  (`Nest.LLM.ClientConfig`'s `model` is a string, and the row's name is what the
-  prompt states), and the catalog merges models from every provider by name. A
-  positive claim from any provider serving that model is the best evidence
-  available, so it wins over a negative one.
+  Matched on the **`{provider, name}` pair**, which is a model's identity: two
+  providers may serve the same name and disagree about what it accepts (a
+  gateway that publishes modality metadata next to one that publishes none), so
+  a claim from another provider is not evidence about this one. A missing
+  provider or name is `:unknown` rather than a name-only guess.
 
   `:unknown` is not a claim of support, and it is not a claim of text-only
   either: it is "nothing declares this", which is why a caller must word it
-  differently from `:unsupported`. A name no catalog entry has — including a
+  differently from `:unsupported`. A pair no catalog entry has — including a
   name that is not a usable binary — is `:unknown` for the same reason.
 
   Two readers depend on this being one answer: `Nest.Tools.FileTools`' media gate
@@ -145,13 +142,15 @@ defmodule Nest.Models.MultiModal do
   `Nest.Agents.Agent.SystemPrompt`'s model section (which tells the agent what
   its own model accepts).
   """
-  @spec input_support(String.t() | nil, atom()) :: :supported | :unsupported | :unknown
-  def input_support(model_name, modality) when is_binary(model_name) and model_name != "" do
+  @spec input_support(String.t() | nil, String.t() | nil, atom()) ::
+          :supported | :unsupported | :unknown
+  def input_support(provider, model_name, modality)
+      when is_binary(provider) and provider != "" and is_binary(model_name) and model_name != "" do
     name = Atom.to_string(modality)
 
     declarations =
-      catalog()
-      |> Enum.filter(&(&1["name"] == model_name))
+      Nest.Models.list_or_empty()
+      |> Enum.filter(&(&1["provider"] == provider and &1["name"] == model_name))
       |> Enum.map(&declared_inputs/1)
       |> Enum.reject(&is_nil/1)
 
@@ -162,24 +161,7 @@ defmodule Nest.Models.MultiModal do
     end
   end
 
-  def input_support(_model_name, _modality), do: :unknown
-
-  # The catalog, or nothing when its manager cannot be asked: not running, or not
-  # answering (a `GenServer.call` that times out exits the caller, and this catch
-  # covers that too).
-  #
-  # `:unknown` is the honest answer to "the catalog cannot be asked" — it is the
-  # same value as "no entry declares this", and both readers already treat it as
-  # "do not claim support": `FileTools` refuses an image on anything but
-  # `:supported`, and the prompt says nothing declares it. The alternative is
-  # worse for both: prompt composition runs in `Agent.init/1` and in the
-  # compaction path, so an exit here would crash an agent rather than degrade a
-  # sentence, and a `file-read` would raise instead of refusing with a reason.
-  defp catalog do
-    Nest.Models.list()
-  catch
-    :exit, _reason -> []
-  end
+  def input_support(_provider, _model_name, _modality), do: :unknown
 
   # The input modalities one merged catalog entry declares, or `nil` when it
   # declares none. `%{"input" => []}` is a declaration of no input modalities at

@@ -30,8 +30,11 @@ defmodule Nest.ToolsFileMediaTest do
     {:ok, workspace: workspace}
   end
 
+  # The client config carries the model's identity, `{provider, name}`: the
+  # capability verdict is looked up for that pair, and every catalog stub here
+  # uses provider `"local"`.
   defp ctx(model) do
-    %{client_config: %ClientConfig{model: model}, tool_call_id: "call_1"}
+    %{client_config: %ClientConfig{model: model, provider: "local"}, tool_call_id: "call_1"}
   end
 
   defp stub_catalog(models), do: Mimic.stub(Nest.Models, :list, fn -> models end)
@@ -117,6 +120,51 @@ defmodule Nest.ToolsFileMediaTest do
 
       # Silence is not a claim that the model is text-only.
       refute msg =~ "text-only"
+    end
+
+    test "answers for the agent's own provider, not another provider's copy", %{
+      workspace: workspace
+    } do
+      # Two providers serve one name and disagree about it. The gate is asked for
+      # the pair the agent runs on, so the *other* provider's positive claim must
+      # not admit an image here.
+      File.write!(Path.join(workspace, "shot.png"), @png)
+
+      stub_catalog([
+        %{
+          "name" => "shared-name",
+          "provider" => "images",
+          "multi_modal" => %{"input" => ["image"]}
+        },
+        %{
+          "name" => "shared-name",
+          "provider" => "local",
+          "multi_modal" => %{"input" => []}
+        }
+      ])
+
+      function = Tools.get_function("file-read", Mounts.new(workspace, nil))
+
+      assert {:error, msg} = function.function.(%{"path" => "shot.png"}, ctx("shared-name"))
+
+      assert msg =~ "declares text-only input"
+    end
+
+    test "fails closed when the client config names no provider", %{workspace: workspace} do
+      # The verdict is about a pair; half of one is not evidence about any
+      # endpoint, so this refuses rather than answering by name.
+      File.write!(Path.join(workspace, "shot.png"), @png)
+      stub_catalog([image_model()])
+
+      function = Tools.get_function("file-read", Mounts.new(workspace, nil))
+
+      assert {:error, msg} =
+               function.function.(%{"path" => "shot.png"}, %{
+                 client_config: %ClientConfig{model: "vision-model"},
+                 tool_call_id: "call_1"
+               })
+
+      assert msg =~ "model is not known"
     end
   end
 

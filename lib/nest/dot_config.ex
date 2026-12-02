@@ -7,6 +7,7 @@ defmodule Nest.DotConfig do
   alias Nest.DotConfig.FieldValidation
   alias Nest.DotConfig.KeyValidation
   alias Nest.DotConfig.Model
+  alias Nest.DotConfig.ModelIndex
   alias Nest.DotConfig.ModelValidation
   alias Nest.DotConfig.Provider
   alias Nest.ParseCache
@@ -137,7 +138,9 @@ defmodule Nest.DotConfig do
     * **top-level scalars** from `local.toml` win per key.
 
   `models` is derived from the merged provider list, so a provider that appears
-  or disappears takes its models with it.
+  or disappears takes its models with it. It is keyed by
+  `{provider_name, model_name}` — a model name alone is not an identity — and
+  `Nest.DotConfig.ModelIndex` owns both the key and the lookups over it.
   """
   def load do
     # `__MODULE__.config_file()` / `__MODULE__.local_file()` are remote
@@ -203,7 +206,7 @@ defmodule Nest.DotConfig do
       end)
       |> Map.new()
 
-    models = derive_models(providers)
+    models = ModelIndex.derive(providers)
 
     %{
       base
@@ -235,17 +238,6 @@ defmodule Nest.DotConfig do
        do: %{provider | api_key: key}
 
   defp inherit_api_key(provider, _base_provider), do: provider
-
-  # The flat models map, derived from the merged provider list so a provider
-  # that appears or disappears takes its models with it.
-  defp derive_models(providers) do
-    providers
-    |> Map.values()
-    |> Enum.flat_map(fn p ->
-      (p.models || []) |> Enum.map(&%{&1 | provider_name: p.name})
-    end)
-    |> Map.new(fn m -> {m.name, m} end)
-  end
 
   @doc """
   Loads config from a specific file path.
@@ -320,16 +312,6 @@ defmodule Nest.DotConfig do
     |> Enum.filter(fn provider ->
       Enum.member?(provider.tags || [], tag)
     end)
-  end
-
-  @doc """
-  Get a model by name (searches across all providers)
-  """
-  def get_model(config, model_name) do
-    case Map.get(config.models, model_name) do
-      nil -> nil
-      model -> model
-    end
   end
 
   @doc """
@@ -454,7 +436,7 @@ defmodule Nest.DotConfig do
 
     DeletedProviders.refuse_contradictions!(providers, settings.deleted_providers, path)
 
-    Map.merge(%{providers: providers, models: derive_models(providers)}, settings)
+    Map.merge(%{providers: providers, models: ModelIndex.derive(providers)}, settings)
   end
 
   defp parse_providers(raw_config) do

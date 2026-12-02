@@ -469,7 +469,7 @@ end
 # time), so every group is warmed rather than a representative subset.
 _ = Nest.DotConfig.load()
 _ = Nest.Agents.Agent.Config.configured_max_depth()
-_ = Nest.Agents.Agent.Config.configured_context_limit("warmup")
+_ = Nest.Agents.Agent.Config.configured_context_limit("model-studio", "warmup")
 _ = Nest.Agents.Agent.Config.configured_provider_default_context_limit("model-studio")
 
 _ =

@@ -224,10 +224,10 @@ defmodule Nest.Agents.Agent.ChangeModelTest do
 
   describe "recovery from :model_missing" do
     test "transitioning to :idle updates status and persists the model" do
-      # Force a :model_missing start by stubbing out the lookup
-      # for the `:name` key. Other names go through the real
-      # `DotConfig.get_model/2` since the helper is a passthrough
-      # except for the stubbed name.
+      # Force a :model_missing start by stubbing the client-config
+      # resolution for one name. Other names go through the real
+      # `Config.create_client_config/1` since the helper is a
+      # passthrough except for the stubbed name.
       #
       # The model-probe failure fires a `Logger.error` from
       # `Agent.init/1` — capture it and assert it's the

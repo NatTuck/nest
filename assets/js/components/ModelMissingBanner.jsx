@@ -1,6 +1,8 @@
 /**
  * The `:model_missing` repair banner — shown when the agent's persisted
- * model no longer resolves to a runtime provider. The user picks a
+ * model does not resolve to a runtime provider. Two things cause that, and the
+ * wording covers both: the model (or its provider) is gone, or the name is
+ * served by several providers and the row names none of them. The user picks a
  * replacement model to recover. Extracted from `ChatPage`.
  */
 
@@ -15,8 +17,8 @@ export function ModelMissingBanner({ model, onChooseModel }) {
         <div className="min-w-0">
           <p className="text-amber-900 font-medium">
             Model{" "}
-            <span className="font-mono">{model?.name ?? "(unknown)"}</span> is
-            no longer available
+            <span className="font-mono">{model?.name ?? "(unknown)"}</span>{" "}
+            can&rsquo;t be resolved
           </p>
           <p className="text-amber-800 text-sm mt-1">
             Your conversation history is preserved. Pick a replacement model to

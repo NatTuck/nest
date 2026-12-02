@@ -35,6 +35,113 @@ defmodule Nest.ChatModelTest do
     end
   end
 
+  describe "new/1 with a model's provider" do
+    test "uses the provider it is given, not another provider's copy of the name" do
+      stub_shared_model()
+
+      assert {:ok, config} = ChatModel.new(model: "shared-model", provider: "b")
+      assert config.model == "shared-model"
+      assert config.provider == "b"
+      assert config.base_url == "http://b.local/v1"
+    end
+
+    test "refuses a bare name when several providers serve it" do
+      # The whole point: the name alone does not identify a model, and picking
+      # one silently is how an agent pinned to one endpoint ran on another.
+      stub_shared_model()
+
+      assert {:error, %Nest.ChatModel.ModelNotFoundError{message: msg}} =
+               ChatModel.new(model: "shared-model")
+
+      assert msg =~ "several providers"
+      assert msg =~ "(a, b)"
+      assert msg =~ ~s("provider/shared-model")
+    end
+
+    test "names a provider the config does not define" do
+      # The model may well exist, so "model not found" would send the caller
+      # looking in the wrong place.
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+      stub_config(["a"])
+
+      assert {:error, %Nest.ChatModel.ProviderNotFoundError{message: msg}} =
+               ChatModel.new(model: "x", provider: "ghost")
+
+      assert msg =~ "ghost"
+    end
+
+    test "names a provider the catalog still lists but the config no longer defines" do
+      # The catalog outlives a config edit until the next scan, so a deleted
+      # provider's discovered models linger; resolving through them would build a
+      # client for a provider that is gone.
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("x", "ghost")] end)
+      stub_config(["a"])
+
+      assert {:error, %Nest.ChatModel.ProviderNotFoundError{message: msg}} =
+               ChatModel.new(model: "x")
+
+      assert msg =~ "ghost"
+    end
+
+    test "resolves a bare name when exactly one provider serves it" do
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("only-here", "a")] end)
+      stub_config(["a"])
+
+      assert {:ok, config} = ChatModel.new(model: "only-here")
+      assert config.provider == "a"
+    end
+
+    test "names both halves when the provider does not serve the model" do
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+      stub_config(["a"])
+
+      assert {:error, %Nest.ChatModel.ModelNotFoundError{message: msg}} =
+               ChatModel.new(model: "nope", provider: "a")
+
+      assert msg =~ "a/nope"
+    end
+  end
+
+  describe "resolve_provider/1 (the one rule for which endpoint a model is on)" do
+    test "answers the provider the map names, without consulting the catalog" do
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+
+      assert ChatModel.resolve_provider(%{name: "x", provider: "p"}) == "p"
+      assert ChatModel.resolve_provider(%{"name" => "x", "provider" => "p"}) == "p"
+    end
+
+    test "answers the one provider the catalog serves the name from" do
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("only-here", "a")] end)
+
+      assert ChatModel.resolve_provider(%{name: "only-here"}) == "a"
+    end
+
+    test "answers nil when several providers serve the name" do
+      # The prompt asks this before the client config exists, so it must refuse
+      # exactly where `new/1` refuses — never pick one of them.
+      stub_shared_model()
+
+      assert ChatModel.resolve_provider(%{name: "shared-model"}) == nil
+    end
+
+    test "answers nil for a name the catalog does not have, and for no model" do
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+
+      assert ChatModel.resolve_provider(%{name: "ghost"}) == nil
+      assert ChatModel.resolve_provider(nil) == nil
+      assert ChatModel.resolve_provider(%{}) == nil
+    end
+
+    test "answers nil when the catalog cannot be asked" do
+      # Prompt composition runs in the caller (and in `Agent.init/1` for an
+      # unprepared start), so a Models process that is down must degrade to
+      # "cannot resolve" rather than take the start down with it.
+      Mimic.stub(Nest.Models, :list, fn -> exit(:timeout) end)
+
+      assert ChatModel.resolve_provider(%{name: "x"}) == nil
+    end
+  end
+
   describe "new/1 by provider" do
     test "creates config using provider's first explicit model" do
       # model-studio has explicit models defined
@@ -416,5 +523,49 @@ defmodule Nest.ChatModelTest do
 
       assert log =~ "Provider not found: unknown-provider-xyz"
     end
+  end
+
+  # Two providers serving one model name, which is the case the identity exists
+  # for. Stubbed rather than added to `test/data/config.toml` so no other test
+  # file's catalog grows a duplicate name.
+  defp stub_shared_model do
+    Mimic.stub(Nest.Models, :list, fn ->
+      [model_entry("shared-model", "a"), model_entry("shared-model", "b")]
+    end)
+
+    stub_config(["a", "b"])
+  end
+
+  # `ChatModel.new/1` reads the config through `DotConfig.load!/0`, whose
+  # internal call to `load/0` is a *local* call and so bypasses Mimic's proxy
+  # (see `Nest.DotConfig.load/0`). Both spellings are stubbed for that reason.
+  defp stub_config(names) do
+    config = config_with_providers(names)
+    Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
+    Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
+  end
+
+  defp model_entry(name, provider) do
+    %{
+      "name" => name,
+      "provider" => provider,
+      "context_limit" => nil,
+      "multi_modal" => nil,
+      "thinking_levels" => []
+    }
+  end
+
+  defp config_with_providers(names) do
+    providers =
+      Map.new(names, fn name ->
+        {name,
+         %DotConfig.Provider{
+           name: name,
+           base_url: "http://#{name}.local/v1",
+           protocol: "openai"
+         }}
+      end)
+
+    %{providers: providers, models: %{}}
   end
 end

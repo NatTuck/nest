@@ -23,50 +23,78 @@
 
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
+import { findModel, modelLabel, modelRef } from "../utils/modelRef";
 
 const DEFAULT_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh"];
 
 export function EditAgentDialog({ open, onClose, current, onSave }) {
   const models = useStore((state) => state.models);
 
-  const [selectedName, setSelectedName] = useState("");
+  // The select's value is a model *reference* (`"provider/name"`): the same
+  // model name can be served by two providers, and only the pair identifies one.
+  const [selectedRef, setSelectedRef] = useState("");
   const [selectedThinking, setSelectedThinking] = useState("medium");
   const [saveError, setSaveError] = useState(null);
+
+  // The agent's current values as primitives: `current` is a fresh object on
+  // every parent render, and depending on its identity would re-run the effect
+  // below and silently revert a selection the user just made.
+  const currentName = current?.name ?? null;
+  const currentProvider = current?.provider ?? null;
+  const currentThinking = current?.thinking_level ?? "medium";
 
   // Initialize the form from the agent's current values whenever the
   // modal opens.
   useEffect(() => {
     if (open) {
-      setSelectedName(current?.name ?? "");
-      setSelectedThinking(current?.thinking_level ?? "medium");
+      setSelectedRef(
+        currentName
+          ? modelRef({ name: currentName, provider: currentProvider })
+          : "",
+      );
+      setSelectedThinking(currentThinking);
       setSaveError(null);
     }
-  }, [open, current]);
+  }, [open, currentName, currentProvider, currentThinking]);
 
   if (!open) {
     return null;
   }
 
-  const selectedModel = models.find((m) => m.name === selectedName);
+  const selectedModel = findModel(models, selectedRef);
+  // The select's value must be the *entry's* reference. A row persisted before
+  // the provider was part of the model's identity carries a bare name, and it
+  // resolves through `findModel` to an entry whose canonical reference differs
+  // (a provider plus that same slashed name). Holding the raw ref would leave
+  // the select showing nothing while Save still worked.
+  const selectValue = selectedModel ? modelRef(selectedModel) : selectedRef;
   const thinkingOptions = selectedModel?.thinking_levels?.length
     ? selectedModel.thinking_levels
     : DEFAULT_THINKING_LEVELS;
 
   const handleReset = () => {
-    setSelectedName(current?.name ?? "");
-    setSelectedThinking(current?.thinking_level ?? "medium");
+    setSelectedRef(
+      currentName
+        ? modelRef({ name: currentName, provider: currentProvider })
+        : "",
+    );
+    setSelectedThinking(currentThinking);
     setSaveError(null);
   };
 
   const handleSave = () => {
-    if (!selectedName) {
+    // A reference that resolves to nothing is not a selection: the catalog may
+    // serve that name from several providers (which is why `findModel` refuses
+    // a bare name then), and guessing one would change the agent's endpoint
+    // without the user saying so.
+    if (!selectedModel) {
       setSaveError("Please select a model.");
       return;
     }
     onSave({
       model: {
-        name: selectedName,
-        provider: selectedModel?.provider ?? current?.provider ?? null,
+        name: selectedModel.name,
+        provider: selectedModel.provider ?? null,
         thinking_level: selectedThinking,
       },
     });
@@ -125,9 +153,9 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
             </label>
             <select
               id="edit-model-select"
-              value={selectedName}
+              value={selectValue}
               onChange={(e) => {
-                setSelectedName(e.target.value);
+                setSelectedRef(e.target.value);
                 // Reset the thinking level on a model change so a
                 // stale choice isn't carried over.
                 setSelectedThinking("medium");
@@ -136,9 +164,8 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
             >
               <option value="">Choose a model...</option>
               {models.map((model) => (
-                <option key={model.name} value={model.name}>
-                  {model.name}
-                  {model.provider ? ` (${model.provider})` : ""}
+                <option key={modelRef(model)} value={modelRef(model)}>
+                  {modelLabel(model)}
                 </option>
               ))}
             </select>

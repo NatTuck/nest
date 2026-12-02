@@ -13,8 +13,8 @@ defmodule Nest.Models.Catalog do
   alias Nest.Models.MultiModal
 
   @doc """
-  The merged model list for `state`. Static config wins over
-  auto-discovery on name collisions. The `context_limit` returned per
+  The merged model list for `state`. Static config wins over auto-discovery
+  for the same `{provider, model}` pair. The `context_limit` returned per
   entry is the *effective* value resolved across the three layers in
   priority order:
 
@@ -25,6 +25,17 @@ defmodule Nest.Models.Catalog do
 
   Computed at read time so a `reload_static/0` takes effect
   immediately on the next read without forcing a refresh.
+
+  ## One entry per {provider, model}
+
+  The merged maps are keyed by `{provider_name, name}`, so two providers
+  serving the same model name are two entries, each carrying its own provider,
+  context limit and capability claim. Static config still beats discovery for
+  the *same* pair (a hand-written `context-limit` outranks the scan's answer),
+  but it never hides another provider's copy of the name.
+
+  The list is sorted by `{provider, name}`: map iteration order is unspecified,
+  and a dropdown that reorders itself between scans is a bug, not a detail.
   """
   @spec build(map()) :: [map()]
   def build(state) do
@@ -33,8 +44,8 @@ defmodule Nest.Models.Catalog do
     static = static_models(state)
 
     Map.merge(auto, static)
-    |> Map.values()
-    |> Enum.map(fn model ->
+    |> Enum.sort_by(fn {{provider, name}, _model} -> {provider, name} end)
+    |> Enum.map(fn {_key, model} ->
       %{
         "name" => model.name,
         "provider" => model.provider_name,

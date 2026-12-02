@@ -43,10 +43,72 @@ defmodule Nest.ChatModel do
   def model_name(model) when is_map(model), do: model[:name] || model["name"]
 
   @doc """
+  The provider a persisted or hand-built model map carries, or `nil`.
+
+  The other half of a model's identity: `{provider, name}` is what a model
+  *is*, because two providers may serve the same name and only the pair says
+  which endpoint — and which capability claim — an agent means. Same two
+  spellings as `model_name/1`, and `nil` when the map names no provider.
+  """
+  @spec model_provider(map() | nil) :: String.t() | nil
+  def model_provider(nil), do: nil
+  def model_provider(model) when is_map(model), do: model[:provider] || model["provider"]
+
+  @doc """
+  The provider `new/1` resolves for a model map, or `nil`.
+
+  This is the *one* rule for "which endpoint is this model on", and it answers
+  with the provider `new/1` would choose: the provider the map names, or — when
+  it names none — the single provider the catalog serves that name from. Several
+  providers is `nil`, because a silent pick is exactly what the `{provider,
+  name}` identity exists to remove. (It answers the *choice*; whether that
+  provider is still configured, and still serves the model, is `new/1`'s
+  refusal to make.)
+
+  The prompt is composed before the client config exists (it is built in the
+  caller, for the index-0 system row), so it cannot read
+  `ClientConfig.provider`. Asking this instead keeps the two in agreement: both
+  read the same catalog, and a model that does not resolve here does not resolve
+  there either, which starts the agent in `:model_missing` with no prompt to
+  disagree about.
+
+  One residual, for a row persisted before the provider was part of the model's
+  identity: such a row resolves here on every read, so a scan that later adds a
+  *second* provider for its name turns this answer to `nil` while the running
+  agent keeps the provider its client config was built with. The prompt then
+  describes the pair the catalog cannot name. Re-picking the model clears it; a
+  restart of the same row resolves the ambiguity exactly as this function does,
+  so it starts in `:model_missing` rather than with a prompt that disagrees with
+  its client config. Backfilling the row's provider on start is the durable fix
+  and is not part of this change.
+  """
+  @spec resolve_provider(map() | nil) :: String.t() | nil
+  def resolve_provider(model) do
+    name = model_name(model)
+
+    cond do
+      is_nil(name) -> nil
+      provider = model_provider(model) -> provider
+      true -> sole_provider(Models.list_or_empty(), name)
+    end
+  end
+
+  defp sole_provider(all_models, name) do
+    case matching_models(all_models, name, nil) do
+      [entry] -> entry["provider"]
+      _none_or_several -> nil
+    end
+  end
+
+  @doc """
   Creates a client config for the given model specification.
 
   Options:
-    - :model - Model name (searches all providers)
+    - :model - Model name. With `:provider`, that provider's model — never
+      another provider's copy of the same name. Without it, the model is
+      resolved only when exactly one provider serves the name; several is a
+      `ModelNotFoundError` naming them, because picking one silently is how an
+      agent pinned to one endpoint ends up on another.
     - :provider - Provider name (uses auto-discovery or first model)
     - :tag - Provider tag (searches providers by tag, uses first match)
 
@@ -66,10 +128,17 @@ defmodule Nest.ChatModel do
 
     result =
       cond do
-        model_name = opts[:model] -> find_by_model(all_models, config, model_name)
-        provider_name = opts[:provider] -> find_by_provider(config, provider_name)
-        tag = opts[:tag] -> find_by_tag(config, tag)
-        true -> {:error, %ArgumentError{message: "Must specify :model, :provider, or :tag"}}
+        model_name = opts[:model] ->
+          find_by_model(all_models, config, model_name, opts[:provider])
+
+        provider_name = opts[:provider] ->
+          find_by_provider(config, provider_name)
+
+        tag = opts[:tag] ->
+          find_by_tag(config, tag)
+
+        true ->
+          {:error, %ArgumentError{message: "Must specify :model, :provider, or :tag"}}
       end
 
     case result do
@@ -143,6 +212,7 @@ defmodule Nest.ChatModel do
       base_url: structure.chat_base_url,
       api_key: api_key,
       model: actual,
+      provider: provider.name,
       first_byte_timeout: first_byte_timeout_ms(provider),
       stream_idle_timeout: stream_idle_timeout_ms(provider),
       probe_base_url: provider.probe_base_url
@@ -159,6 +229,7 @@ defmodule Nest.ChatModel do
       base_url: structure.chat_base_url,
       api_key: api_key,
       model: actual,
+      provider: provider.name,
       first_byte_timeout: first_byte_timeout_ms(provider),
       stream_idle_timeout: stream_idle_timeout_ms(provider),
       probe_base_url: provider.probe_base_url
@@ -178,17 +249,64 @@ defmodule Nest.ChatModel do
 
   # Private functions
 
-  defp find_by_model(all_models, config, model_name) do
-    model = Enum.find(all_models, fn m -> m["name"] == model_name end)
-
-    if model do
-      provider_name = model["provider"]
-      provider = DotConfig.get_provider(config, provider_name)
-      build_client_config(provider, model_name)
-    else
-      {:error, ModelNotFoundError.exception("Model not found: #{model_name}")}
+  defp find_by_model(all_models, config, model_name, provider_name) do
+    with :ok <- check_provider(config, provider_name) do
+      case matching_models(all_models, model_name, provider_name) do
+        [model] -> build_matched(config, model, model_name)
+        [] -> {:error, ModelNotFoundError.exception(not_found_message(model_name, provider_name))}
+        several -> {:error, ModelNotFoundError.exception(ambiguous_message(model_name, several))}
+      end
     end
   end
+
+  # A named provider that the config does not define is its own refusal: the
+  # model may well exist, so answering "model not found" would send the caller
+  # looking in the wrong place.
+  defp check_provider(_config, nil), do: :ok
+
+  defp check_provider(config, provider_name) do
+    case DotConfig.get_provider(config, provider_name) do
+      nil -> {:error, ProviderNotFoundError.exception("Provider not found: #{provider_name}")}
+      _provider -> :ok
+    end
+  end
+
+  # The catalog can outlive a config edit until the next scan (a deleted
+  # provider's discovered models linger), so the matched entry's provider is
+  # checked too rather than assumed present.
+  defp build_matched(config, model, model_name) do
+    case DotConfig.get_provider(config, model["provider"]) do
+      nil ->
+        {:error, ProviderNotFoundError.exception("Provider not found: #{model["provider"]}")}
+
+      provider ->
+        build_client_config(provider, model_name)
+    end
+  end
+
+  defp not_found_message(model_name, provider_name),
+    do: "Model not found: #{model_ref(model_name, provider_name)}"
+
+  defp ambiguous_message(model_name, several) do
+    "Model #{inspect(model_name)} is served by several providers " <>
+      "(#{Enum.map_join(several, ", ", & &1["provider"])}); " <>
+      "specify one as \"provider/#{model_name}\""
+  end
+
+  # A model's identity is `{provider, name}`. A caller that names a provider gets
+  # exactly that provider's model — never another provider's copy of the same
+  # name, which is how an agent pinned to one endpoint used to end up on a
+  # different one. A caller that names only a name is answered only when exactly
+  # one provider serves it; several is a refusal, not a silent pick.
+  defp matching_models(all_models, model_name, nil),
+    do: Enum.filter(all_models, &(&1["name"] == model_name))
+
+  defp matching_models(all_models, model_name, provider_name) do
+    Enum.filter(all_models, &(&1["name"] == model_name and &1["provider"] == provider_name))
+  end
+
+  defp model_ref(model_name, nil), do: model_name
+  defp model_ref(model_name, provider_name), do: "#{provider_name}/#{model_name}"
 
   defp find_by_provider(config, provider_name) do
     provider = DotConfig.get_provider(config, provider_name)

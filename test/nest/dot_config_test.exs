@@ -7,6 +7,21 @@ defmodule Nest.DotConfigTest do
   import ExUnit.CaptureLog
 
   alias Nest.DotConfig
+  alias Nest.DotConfig.ModelIndex
+
+  # Write a config to a temp file for `DotConfig.load/1`, removed when the test
+  # that wrote it exits.
+  defp write_toml!(toml, label) do
+    path =
+      Path.join(
+        System.tmp_dir!(),
+        "nest-tmp-#{label}_#{System.unique_integer([:positive])}.toml"
+      )
+
+    File.write!(path, toml)
+    on_exit(fn -> File.rm(path) end)
+    path
+  end
 
   describe "load/0" do
     test "loads the test config with providers, a flat models map, and lobby-channel entries" do
@@ -30,17 +45,18 @@ defmodule Nest.DotConfigTest do
       # Should have models from model-studio (pegasus has auto-models but no explicit models)
       assert is_map(config.models)
 
-      # Verify specific models exist
-      assert "qwen3.5-plus" in Map.keys(config.models)
-      assert "MiniMax-M2.5" in Map.keys(config.models)
+      # Verify specific models exist. The map is keyed by `{provider, name}`:
+      # a model name alone is not an identity.
+      assert {"model-studio", "qwen3.5-plus"} in Map.keys(config.models)
+      assert {"model-studio", "MiniMax-M2.5"} in Map.keys(config.models)
 
       # Verify model structure
-      qwen = config.models["qwen3.5-plus"]
+      qwen = config.models[{"model-studio", "qwen3.5-plus"}]
       assert qwen.name == "qwen3.5-plus"
       assert qwen.provider_name == "model-studio"
       assert qwen.context_limit == 512_000
 
-      minimax = config.models["MiniMax-M2.5"]
+      minimax = config.models[{"model-studio", "MiniMax-M2.5"}]
       assert minimax.name == "MiniMax-M2.5"
       assert minimax.provider_name == "model-studio"
       assert minimax.context_limit == nil
@@ -74,6 +90,67 @@ defmodule Nest.DotConfigTest do
       lobby_qwen = Enum.find(models_list, fn m -> m["name"] == "qwen3.5-plus" end)
       assert lobby_qwen["provider"] == "model-studio"
       assert lobby_qwen["context_limit"] == 512_000
+    end
+  end
+
+  describe "model identity" do
+    test "ModelIndex.get/3 addresses the pair, and the map holds one entry per pair" do
+      {:ok, config} = DotConfig.load()
+
+      assert ModelIndex.get(config, "model-studio", "qwen3.5-plus").provider_name ==
+               "model-studio"
+
+      # The pair, not the name: another provider's model is not this one.
+      assert ModelIndex.get(config, "pegasus", "qwen3.5-plus") == nil
+
+      # One entry per pair: the name alone is not a key.
+      assert Map.has_key?(config.models, {"model-studio", "qwen3.5-plus"})
+      refute Map.has_key?(config.models, "qwen3.5-plus")
+    end
+
+    test "refuses a provider name containing a slash" do
+      # A model is addressed as "provider/model-name", split on the first slash.
+      # A provider named `a/b` would make that reference address nothing, so it
+      # is a load error rather than a silently unreachable model.
+      toml = """
+      [providers."a/b"]
+      base-url = "http://slash.local/v1"
+      """
+
+      assert_raise RuntimeError, ~r/may not contain/, fn ->
+        DotConfig.load(write_toml!(toml, "slash_provider"))
+      end
+    end
+
+    test "two providers may define the same model name, and both are kept" do
+      # The name alone is not an identity: keying the flat map by name let the
+      # second provider's entry overwrite the first, so which one a lookup
+      # found depended on map iteration order.
+      toml = """
+      [providers.alpha]
+      base-url = "http://alpha.local/v1"
+
+      [[providers.alpha.models]]
+      name = "shared"
+      context-limit = 1000
+
+      [providers.beta]
+      base-url = "http://beta.local/v1"
+
+      [[providers.beta.models]]
+      name = "shared"
+      context-limit = 2000
+      """
+
+      {:ok, config} = DotConfig.load(write_toml!(toml, "shared_model_name"))
+
+      assert config.models |> Map.keys() |> Enum.sort() == [
+               {"alpha", "shared"},
+               {"beta", "shared"}
+             ]
+
+      assert ModelIndex.get(config, "alpha", "shared").context_limit == 1000
+      assert ModelIndex.get(config, "beta", "shared").context_limit == 2000
     end
   end
 
@@ -508,18 +585,6 @@ defmodule Nest.DotConfigTest do
   end
 
   describe "thinking-effort" do
-    defp write_toml!(toml, label) do
-      path =
-        Path.join(
-          System.tmp_dir!(),
-          "#{label}_#{System.unique_integer([:positive])}.toml"
-        )
-
-      File.write!(path, toml)
-      on_exit(fn -> File.rm(path) end)
-      path
-    end
-
     test "parses the top-level global default and falls back to :medium" do
       assert DotConfig.default_thinking_effort() == :medium
 
@@ -545,7 +610,7 @@ defmodule Nest.DotConfigTest do
 
       {:ok, config} = DotConfig.load(write_toml!(toml, "provider_model_thinking"))
       assert config.providers["pegasus"].default_thinking_effort == :high
-      assert config.models["pegasus-mini"].thinking_effort == :off
+      assert config.models[{"pegasus", "pegasus-mini"}].thinking_effort == :off
     end
 
     test "raises on an unknown thinking-effort value" do

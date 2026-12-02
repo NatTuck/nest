@@ -40,9 +40,10 @@ defmodule Nest.Agents.Agent.RecoveryTest do
     test "starts the agent with status :model_missing instead of stopping" do
       # Mock the dotconfig so "ghost-model" cannot be resolved.
       # The Agent's `Config.create_client_config/1` calls
-      # `ChatModel.new(model: name)`, which routes through
-      # `DotConfig.get_model/2`. An explicit nil return there
-      # produces a `ModelNotFoundError`.
+      # `ChatModel.new(model: name, provider: nil)`; the test config defines no
+      # `ghost-model` under any provider, so the catalog has no entry for it and
+      # the resolution is a `ModelNotFoundError`. Nothing is stubbed: an
+      # unresolvable name is the real config's own answer here.
       #
       # The model-probe failure fires a `Logger.error` from
       # `Agent.init/1` — capture it and assert it's the
@@ -54,9 +55,6 @@ defmodule Nest.Agents.Agent.RecoveryTest do
       # finished) under `async: true` parallel execution.
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          Nest.DotConfig
-          |> stub(:get_model, fn _config, "ghost-model" -> nil end)
-
           {:ok, pid} =
             start_supervised(
               {Agent,

@@ -148,7 +148,9 @@ defmodule Nest.Models.MultiModalTest do
       static = %{"input" => ["image", "file"]}
       model = %DotConfig.Model{name: "m", provider_name: "p", multi_modal: static}
 
-      auto = %{"m" => %DotConfig.Model{name: "m", provider_name: "p", multi_modal: @text_only}}
+      auto = %{
+        {"p", "m"} => %DotConfig.Model{name: "m", provider_name: "p", multi_modal: @text_only}
+      }
 
       assert MultiModal.effective(model, auto) == static
     end
@@ -157,14 +159,20 @@ defmodule Nest.Models.MultiModalTest do
       model = %DotConfig.Model{name: "m", provider_name: "p"}
 
       for detected <- [@text_only, nil] do
-        auto = %{"m" => %DotConfig.Model{name: "m", provider_name: "p", multi_modal: detected}}
+        auto = %{
+          {"p", "m"} => %DotConfig.Model{name: "m", provider_name: "p", multi_modal: detected}
+        }
+
         assert MultiModal.effective(model, auto) == detected
       end
     end
 
     test "does not take a capability from a same-named model under another provider" do
       model = %DotConfig.Model{name: "m", provider_name: "p"}
-      auto = %{"m" => %DotConfig.Model{name: "m", provider_name: "other", multi_modal: @image}}
+
+      auto = %{
+        {"other", "m"} => %DotConfig.Model{name: "m", provider_name: "other", multi_modal: @image}
+      }
 
       assert MultiModal.effective(model, auto) == nil
     end
@@ -176,25 +184,46 @@ defmodule Nest.Models.MultiModalTest do
     end
   end
 
-  describe "input_support/2 (the verdict both readers use)" do
-    test "answers from the merged catalog, on the model's name alone" do
+  describe "input_support/3 (the verdict both readers use)" do
+    test "answers from the merged catalog for the provider and name it is asked about" do
       stub_catalog([
         %{"name" => "vision-model", "provider" => "a", "multi_modal" => @image},
-        # A positive claim from any provider serving the model wins over a
-        # negative one: the caller holds a name and no provider.
-        %{"name" => "vision-model", "provider" => "b", "multi_modal" => @text_only},
         %{"name" => "text-model", "provider" => "a", "multi_modal" => @text_only},
         %{"name" => "unknown-model", "provider" => "a", "multi_modal" => nil}
       ])
 
-      assert MultiModal.input_support("vision-model", :image) == :supported
-      assert MultiModal.input_support("text-model", :image) == :unsupported
-      assert MultiModal.input_support("unknown-model", :image) == :unknown
+      assert MultiModal.input_support("a", "vision-model", :image) == :supported
+      assert MultiModal.input_support("a", "text-model", :image) == :unsupported
+      assert MultiModal.input_support("a", "unknown-model", :image) == :unknown
 
-      # A name that is not a usable binary is unknown too, which is what a
-      # caller with no model at all has.
-      assert MultiModal.input_support(nil, :image) == :unknown
-      assert MultiModal.input_support("", :image) == :unknown
+      # A pair no entry has is unknown: another provider's same-named model is
+      # not evidence about this one, and neither is a missing half of the pair.
+      assert MultiModal.input_support("b", "vision-model", :image) == :unknown
+      assert MultiModal.input_support(nil, "vision-model", :image) == :unknown
+      assert MultiModal.input_support("a", nil, :image) == :unknown
+      assert MultiModal.input_support("", "vision-model", :image) == :unknown
+      assert MultiModal.input_support("a", "", :image) == :unknown
+    end
+
+    test "answers unknown when the catalog cannot be asked" do
+      # The two readers run where a crash is not an option — prompt composition
+      # in `Agent.init/1` and the compaction path, and a `file-read` tool call —
+      # so a catalog that is down is "nothing declares this", not an exit.
+      Mimic.stub(Nest.Models, :list, fn -> exit(:timeout) end)
+
+      assert MultiModal.input_support("a", "m", :image) == :unknown
+    end
+
+    test "does not answer for a model name another provider serves" do
+      # The whole point of the pair: two providers may disagree about one name,
+      # and a capability claim from the other one is not about this endpoint.
+      stub_catalog([
+        %{"name" => "shared-name", "provider" => "images", "multi_modal" => @image},
+        %{"name" => "shared-name", "provider" => "text-only", "multi_modal" => @text_only}
+      ])
+
+      assert MultiModal.input_support("images", "shared-name", :image) == :supported
+      assert MultiModal.input_support("text-only", "shared-name", :image) == :unsupported
     end
   end
 

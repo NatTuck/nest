@@ -37,7 +37,7 @@ defmodule Nest.Agents.AgentOverflowIntegrationTest do
         Mounts.new(Mounts.workspace(state.mounts), nil),
         {state.llm_metrics.context_limit, state.llm_metrics.context_limit_source},
         state.name,
-        %SystemPrompt.Identity{depth: state.depth, model: nil}
+        %SystemPrompt.Identity{depth: state.depth, provider: nil, model: nil}
       )
 
     {Overflow.system_size(system_prompt), system_prompt}

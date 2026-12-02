@@ -156,20 +156,40 @@ defmodule Nest.ModelsTest do
       names = models |> Enum.filter(&(&1["provider"] == "pegasus")) |> Enum.map(& &1["name"])
 
       assert "MiniMax-M3" in names
-      # `MiniMax-M2.5` is also defined statically under `model-studio`
-      # in `test/data/config.toml`; static config wins the merge, so
-      # the merged-map entry for that name resolves to model-studio,
-      # not pegasus. Don't assert provider here for it — see the
-      # static-config-wins test below.
+      # `MiniMax-M2.5` is also defined statically under `model-studio` in
+      # `test/data/config.toml`, so it is a *second* catalog entry, not a
+      # replacement for pegasus's — see the cross-provider test below.
     end
 
-    test "static config wins over auto-discovery when a name appears in both" do
-      # `MiniMax-M2.5` is statically defined under `model-studio`
-      # AND returned by the auto-discovery stub for `pegasus`.
-      # Static config has authoritative `provider_name` / context_limit.
-      mini = Enum.find(Models.list(), fn m -> m["name"] == "MiniMax-M2.5" end)
-      assert mini["provider"] == "model-studio"
-      assert mini["context_limit"] == nil
+    test "a name served by two providers is two entries, each with its own provider" do
+      # `MiniMax-M2.5` is statically defined under `model-studio` AND returned
+      # by the auto-discovery stub for `pegasus`. A model's identity is the
+      # `{provider, name}` pair, so the catalog carries both: collapsing them
+      # let one provider's copy stand in for the other's, which is how a
+      # provider added later "did nothing" when its models were already served
+      # under another name.
+      pairs =
+        Models.list()
+        |> Enum.filter(&(&1["name"] == "MiniMax-M2.5"))
+        |> Enum.map(&{&1["provider"], &1["context_limit"]})
+        |> Enum.sort()
+
+      # Each entry keeps its own answer: model-studio's static entry sets no
+      # limit, pegasus's discovery hit takes its provider default.
+      assert pairs == [{"model-studio", nil}, {"pegasus", 512_000}]
+    end
+
+    test "static config wins over auto-discovery for the same provider and name" do
+      # Precedence is per provider: `pegasus-per-model-test` is a static entry
+      # under the scanned `pegasus` provider, so its `context-limit` is
+      # authoritative and the discovery answer is only a fallback. Across
+      # providers there is no precedence to apply — those are two models.
+      per_model =
+        Enum.find(Models.list(), fn m ->
+          m["name"] == "pegasus-per-model-test" and m["provider"] == "pegasus"
+        end)
+
+      assert per_model["context_limit"] == 32_000
     end
 
     test "Models.context_limit/2 returns nil for entries with no recognized limit field" do
@@ -252,9 +272,11 @@ defmodule Nest.ModelsTest do
       # image-capable model of the same name. The fill-in is keyed on the
       # {provider, name} pair — as the context-limit cache is — so another
       # provider's capability must not land on this entry.
-      model = Enum.find(Models.list(), fn m -> m["name"] == "MiniMax-M2.5" end)
+      model =
+        Enum.find(Models.list(), fn m ->
+          m["name"] == "MiniMax-M2.5" and m["provider"] == "model-studio"
+        end)
 
-      assert model["provider"] == "model-studio"
       assert model["multi_modal"] == nil
     end
 
@@ -278,7 +300,7 @@ defmodule Nest.ModelsTest do
         fn state ->
           static_config = %{
             previous
-            | models: Map.put(previous.models, "pegasus-static-audio", static_model)
+            | models: Map.put(previous.models, {"pegasus", "pegasus-static-audio"}, static_model)
           }
 
           %{state | static_config: static_config}
@@ -461,7 +483,7 @@ defmodule Nest.ModelsTest do
         {:ok,
          %{
            providers: %{"pegasus" => pegasus},
-           models: %{"reload-only-model" => reload_model}
+           models: %{{"synthetic", "reload-only-model"} => reload_model}
          }}
       end)
 
