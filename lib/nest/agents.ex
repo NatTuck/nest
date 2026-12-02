@@ -102,11 +102,19 @@ defmodule Nest.Agents do
   # from several providers resolves to `nil`, so the map is left alone and the
   # agent starts in `:model_missing` with a reason naming them; picking one here
   # would silently run the agent on an endpoint the caller did not choose.
+  #
+  # The catalog is the *last completed scan's* answer. A create that lands while
+  # a scan is in flight therefore sees a catalog that may be missing the provider
+  # about to answer, and can pin a provider a completed scan would have called
+  # ambiguous. That window is the scan's deadline, it only affects a caller that
+  # sends a bare name, and the pin is the provider the agent would have resolved
+  # to microseconds later anyway — the row and the running agent agree, which is
+  # what this function is for.
   defp enrich_model(model) when is_map(model) do
     if ChatModel.model_provider(model) == nil do
       case ChatModel.resolve_provider(model) do
         nil -> model
-        provider -> Map.put(model, :provider, provider)
+        provider -> put_provider(model, provider)
       end
     else
       model
@@ -114,6 +122,14 @@ defmodule Nest.Agents do
   end
 
   defp enrich_model(model), do: model
+
+  # The key spelling the map already uses: a map carrying both `:provider` and
+  # `"provider"` would encode to a JSON object with a duplicate member, and a
+  # map read back through the jsonb column is string-keyed.
+  defp put_provider(model, provider) do
+    key = if Map.has_key?(model, :name), do: :provider, else: "provider"
+    Map.put(model, key, provider)
+  end
 
   @doc """
   Gets the public info of an agent by its `{space_id, name}`.

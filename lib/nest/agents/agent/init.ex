@@ -608,7 +608,7 @@ defmodule Nest.Agents.Agent.Init do
           (String.t() | nil, String.t() | nil -> {atom(), pos_integer()} | nil)
         ) :: {non_neg_integer(), atom()}
   def initial_context_limit(model, cache_lookup \\ &Nest.Models.context_limit/2) do
-    provider = ChatModel.model_provider(model)
+    provider = ChatModel.resolve_provider(model)
     model_name = ChatModel.model_name(model)
 
     context_limit_layer(

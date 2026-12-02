@@ -62,6 +62,12 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   }
 
   const selectedModel = findModel(models, selectedRef);
+  // The select's value must be the *entry's* reference. A row persisted before
+  // the provider was part of the model's identity carries a bare name, and it
+  // resolves through `findModel` to an entry whose canonical reference differs
+  // (a provider plus that same slashed name). Holding the raw ref would leave
+  // the select showing nothing while Save still worked.
+  const selectValue = selectedModel ? modelRef(selectedModel) : selectedRef;
   const thinkingOptions = selectedModel?.thinking_levels?.length
     ? selectedModel.thinking_levels
     : DEFAULT_THINKING_LEVELS;
@@ -147,7 +153,7 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
             </label>
             <select
               id="edit-model-select"
-              value={selectedRef}
+              value={selectValue}
               onChange={(e) => {
                 setSelectedRef(e.target.value);
                 // Reset the thinking level on a model change so a

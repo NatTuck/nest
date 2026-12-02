@@ -57,11 +57,13 @@ defmodule Nest.ChatModel do
   @doc """
   The provider `new/1` resolves for a model map, or `nil`.
 
-  This is the *one* rule for "which endpoint is this model on", and it is the
-  same rule `new/1` applies: the provider the map names, or — when it names none
-  — the single provider the catalog serves that name from. Several providers is
-  `nil`, because a silent pick is exactly what the `{provider, name}` identity
-  exists to remove.
+  This is the *one* rule for "which endpoint is this model on", and it answers
+  with the provider `new/1` would choose: the provider the map names, or — when
+  it names none — the single provider the catalog serves that name from. Several
+  providers is `nil`, because a silent pick is exactly what the `{provider,
+  name}` identity exists to remove. (It answers the *choice*; whether that
+  provider is still configured, and still serves the model, is `new/1`'s
+  refusal to make.)
 
   The prompt is composed before the client config exists (it is built in the
   caller, for the index-0 system row), so it cannot read
@@ -69,6 +71,14 @@ defmodule Nest.ChatModel do
   read the same catalog, and a model that does not resolve here does not resolve
   there either, which starts the agent in `:model_missing` with no prompt to
   disagree about.
+
+  One residual, for a row persisted before the provider was part of the model's
+  identity: such a row resolves here on every read, so a scan that later adds a
+  *second* provider for its name turns this answer to `nil` while the running
+  agent keeps the provider its client config was built with. The prompt then
+  describes the pair the catalog cannot name. Re-picking the model (or a
+  restart, which rebuilds both) clears it; backfilling the row's provider on
+  load is the durable fix and is not part of this change.
   """
   @spec resolve_provider(map() | nil) :: String.t() | nil
   def resolve_provider(model) do
@@ -77,7 +87,7 @@ defmodule Nest.ChatModel do
     cond do
       is_nil(name) -> nil
       provider = model_provider(model) -> provider
-      true -> sole_provider(catalog(), name)
+      true -> sole_provider(Models.list_or_empty(), name)
     end
   end
 
@@ -86,17 +96,6 @@ defmodule Nest.ChatModel do
       [entry] -> entry["provider"]
       _none_or_several -> nil
     end
-  end
-
-  # The catalog, or nothing when its manager cannot be asked: not running, or not
-  # answering (a `GenServer.call` that times out exits the caller, and this catch
-  # covers that too). `nil` is the honest answer to "the catalog cannot be
-  # asked", and a model that cannot be resolved is `:model_missing` — the same
-  # outcome as a name the catalog does not have.
-  defp catalog do
-    Models.list()
-  catch
-    :exit, _reason -> []
   end
 
   @doc """

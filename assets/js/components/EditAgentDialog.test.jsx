@@ -73,12 +73,13 @@ describe("EditAgentDialog", () => {
     });
   });
 
-  it("selects a provider-less model whose name contains a slash", () => {
-    // `modelRef` writes just the name when there is no provider, and a name with
-    // a slash looks like a `provider/name` pair. The reference must still round
-    // trip, or the dialog shows nothing and refuses to save a model the agent
-    // already runs on.
-    storeModels = [{ name: "vllm/Qwen3.5-35B" }];
+  it("selects a provider-less row whose model name contains a slash", () => {
+    // A row persisted before the provider was part of the model's identity: the
+    // reference is just the name, and a name with a slash looks like a
+    // `provider/name` pair. The pair misses, the whole reference is tried as a
+    // name, and the entry's own provider comes back with the save — so the
+    // dialog neither shows nothing nor keeps the row provider-less.
+    storeModels = [{ name: "vllm/Qwen3.5-35B", provider: "vllm" }];
 
     const { onSave } = setup({
       current: {
@@ -88,14 +89,16 @@ describe("EditAgentDialog", () => {
       },
     });
 
-    expect(screen.getByLabelText("Model").value).toBe("vllm/Qwen3.5-35B");
+    // The select holds the *entry's* reference, which for this entry is the
+    // provider plus that slashed name — not the bare name the row carried.
+    expect(screen.getByLabelText("Model").value).toBe("vllm/vllm/Qwen3.5-35B");
 
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onSave).toHaveBeenCalledWith({
       model: {
         name: "vllm/Qwen3.5-35B",
-        provider: null,
+        provider: "vllm",
         thinking_level: "medium",
       },
     });

@@ -9,8 +9,16 @@
  * The spelling is the one the server already uses for a model reference:
  * `models-list` prints `"provider/name"`, and `agents-spawn`'s `model` argument
  * accepts it (`Nest.Agents.Agent.SubAgent`, split on the **first** slash so a
- * model name that itself contains slashes survives). Provider names are
- * therefore assumed not to contain a slash, exactly as they are there.
+ * model name that itself contains slashes survives). Provider names therefore
+ * may not contain a slash — `Nest.DotConfig.FieldValidation.provider_name/1`
+ * refuses one at load.
+ *
+ * The reference is not injective on its own: `{provider: "a", name: "b/c"}` and
+ * `{provider: null, name: "a/b/c"}` both spell `"a/b/c"`. That is unobservable
+ * here because every catalog entry carries a provider, so only the first shape
+ * is ever an *option*; the second can only be an agent's legacy selection, and
+ * `findModel` resolves it to the entry whose provider is `a` — the same endpoint
+ * the legacy row was already talking to.
  */
 
 /**

@@ -32,11 +32,14 @@ defmodule Nest.Agents.Agent.Config do
   provider serving the same name stand in for this one.
   """
   @spec create_client_config(map()) ::
-          {:ok, ClientConfig.t()} | {:error, :no_model_name | struct()}
+          {:ok, ClientConfig.t()} | {:error, :no_model_name | Exception.t()}
   def create_client_config(model) do
     model_name = ChatModel.model_name(model)
 
     if model_name do
+      # The *named* provider, not the resolved one: `new/1` applies the full
+      # rule itself (including refusing a name several providers serve), so
+      # resolving here would be the same answer computed twice.
       case ChatModel.new(model: model_name, provider: ChatModel.model_provider(model)) do
         {:ok, client_config} ->
           {:ok, %{client_config | thinking_effort: resolve_thinking_effort(model)}}
@@ -73,8 +76,8 @@ defmodule Nest.Agents.Agent.Config do
     else
       case DotConfig.load() do
         {:ok, config} ->
-          model_effort(config, ChatModel.model_provider(model), ChatModel.model_name(model)) ||
-            provider_effort(config, ChatModel.model_provider(model)) ||
+          model_effort(config, ChatModel.resolve_provider(model), ChatModel.model_name(model)) ||
+            provider_effort(config, ChatModel.resolve_provider(model)) ||
             DotConfig.default_thinking_effort(config) ||
             DotConfig.default_thinking_effort()
 

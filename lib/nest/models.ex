@@ -120,6 +120,30 @@ defmodule Nest.Models do
   def list, do: GenServer.call(__MODULE__, :list)
 
   @doc """
+  `list/0`, or `[]` when the catalog's manager cannot be asked.
+
+  Two readers ask the catalog a question they must answer anyway — the
+  multimodal verdict (`Nest.Models.MultiModal.input_support/3`) and "which
+  provider is this model on" (`Nest.ChatModel.resolve_provider/1`) — and
+  neither may take the caller down. Both run in paths that cannot afford it:
+  prompt composition runs in `Agent.init/1` and in the compaction path, and a
+  `file-read` is a tool call. A `GenServer.call` that times out exits the
+  caller, and `:noproc` does too while the server is restarting, so both become
+  `[]` — "the catalog cannot be asked", which every reader already treats as
+  "nothing declares this" rather than as a claim about the model.
+
+  `__MODULE__.list/0` is a remote self-call on purpose: `Nest.Models` is
+  Mimic-wrapped, so a bare local call would bind to the original module and
+  bypass a test's stub.
+  """
+  @spec list_or_empty() :: [map()]
+  def list_or_empty do
+    __MODULE__.list()
+  catch
+    :exit, _reason -> []
+  end
+
+  @doc """
   Kicks off an HTTP scan to refresh the auto-discovered model list.
   Fire-and-forget. Returns `:ok` immediately.
 

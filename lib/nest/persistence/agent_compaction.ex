@@ -234,7 +234,7 @@ defmodule Nest.Persistence.AgentCompaction do
   end
 
   defp build_client(model) do
-    provider_name = ChatModel.model_provider(model)
+    provider_name = ChatModel.resolve_provider(model)
     model_name = ChatModel.model_name(model)
 
     with {:ok, dotconfig} <- DotConfig.load(),

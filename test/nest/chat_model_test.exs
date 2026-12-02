@@ -58,6 +58,31 @@ defmodule Nest.ChatModelTest do
       assert msg =~ ~s("provider/shared-model")
     end
 
+    test "names a provider the config does not define" do
+      # The model may well exist, so "model not found" would send the caller
+      # looking in the wrong place.
+      Mimic.stub(Nest.Models, :list, fn -> [] end)
+      stub_config(["a"])
+
+      assert {:error, %Nest.ChatModel.ProviderNotFoundError{message: msg}} =
+               ChatModel.new(model: "x", provider: "ghost")
+
+      assert msg =~ "ghost"
+    end
+
+    test "names a provider the catalog still lists but the config no longer defines" do
+      # The catalog outlives a config edit until the next scan, so a deleted
+      # provider's discovered models linger; resolving through them would build a
+      # client for a provider that is gone.
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("x", "ghost")] end)
+      stub_config(["a"])
+
+      assert {:error, %Nest.ChatModel.ProviderNotFoundError{message: msg}} =
+               ChatModel.new(model: "x")
+
+      assert msg =~ "ghost"
+    end
+
     test "resolves a bare name when exactly one provider serves it" do
       Mimic.stub(Nest.Models, :list, fn -> [model_entry("only-here", "a")] end)
       stub_config(["a"])
