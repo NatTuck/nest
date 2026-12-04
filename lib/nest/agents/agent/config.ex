@@ -20,6 +20,7 @@ defmodule Nest.Agents.Agent.Config do
   alias Nest.ChatModel
   alias Nest.DotConfig
   alias Nest.DotConfig.ModelIndex
+  alias Nest.LLM.AnthropicClient
   alias Nest.LLM.ClientConfig
 
   @doc """
@@ -34,23 +35,45 @@ defmodule Nest.Agents.Agent.Config do
   @spec create_client_config(map()) ::
           {:ok, ClientConfig.t()} | {:error, :no_model_name | Exception.t()}
   def create_client_config(model) do
-    model_name = ChatModel.model_name(model)
-
-    if model_name do
-      # The *named* provider, not the resolved one: `new/1` applies the full
-      # rule itself (including refusing a name several providers serve), so
-      # resolving here would be the same answer computed twice.
-      case ChatModel.new(model: model_name, provider: ChatModel.model_provider(model)) do
-        {:ok, client_config} ->
-          {:ok, %{client_config | thinking_effort: resolve_thinking_effort(model)}}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    else
-      {:error, :no_model_name}
+    case ChatModel.model_name(model) do
+      nil -> {:error, :no_model_name}
+      model_name -> build_client_config(model_name, model)
     end
   end
+
+  defp build_client_config(model_name, model) do
+    # The *named* provider, not the resolved one: `new/1` applies the full rule
+    # itself (including refusing a name several providers serve), so resolving
+    # here would be the same answer computed twice.
+    with {:ok, client_config} <-
+           ChatModel.new(model: model_name, provider: ChatModel.model_provider(model)),
+         effort = resolve_thinking_effort(model),
+         :ok <- check_effort_protocol(client_config, effort) do
+      {:ok, %{client_config | thinking_effort: effort}}
+    end
+  end
+
+  # A numeric level has no spelling on the Anthropic protocol, whose knob is a
+  # token *budget* (`budget_tokens`), not a level. Sending one would mean
+  # inventing a conversion from "50" to a budget, and the measurement does not
+  # support one (the middle of the 1..100 range is not established as
+  # monotonic), so the level is refused at selection time instead of being
+  # dropped silently — a dropped level would leave the agent thinking it had
+  # asked for something it never sent.
+  #
+  # Only an *explicitly chosen* numeric level can reach this: every configured
+  # default is a named level, and an unnamed level resolves to `"low"`.
+  defp check_effort_protocol(%ClientConfig{client: AnthropicClient}, effort)
+       when is_integer(effort) do
+    {:error,
+     ArgumentError.exception(
+       "reasoning effort #{effort} is numeric, and the Anthropic protocol has no " <>
+         "numeric effort (its `budget_tokens` is a token count). Choose a named " <>
+         "level for this model, or a model on an OpenAI-compatible provider."
+     )}
+  end
+
+  defp check_effort_protocol(_client_config, _effort), do: :ok
 
   @doc """
   Resolve the effective reasoning-effort level for an agent, from the

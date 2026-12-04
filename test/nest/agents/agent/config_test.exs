@@ -182,6 +182,70 @@ defmodule Nest.Agents.Agent.ConfigTest do
       assert client_config.provider == "model-studio"
     end
 
+    test "create_client_config/1 refuses a numeric effort on the Anthropic protocol" do
+      # The Anthropic wire knob is `budget_tokens`, a token count — there is no
+      # numeric *level* to send. Refusing at selection time is the honest
+      # answer: dropping the level silently would leave the agent believing it
+      # had asked for something that never went out.
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("claude-ish", "anthropic-provider")] end)
+
+      # `ChatModel.new/1` reads through `DotConfig.load!/0`, whose internal call
+      # to `load/0` is local and so bypasses Mimic's proxy — both spellings are
+      # stubbed for that reason.
+      config = %{
+        providers: %{
+          "anthropic-provider" => %Nest.DotConfig.Provider{
+            name: "anthropic-provider",
+            base_url: "http://anthropic.example",
+            protocol: "anthropic"
+          }
+        },
+        models: %{}
+      }
+
+      Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
+      Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
+
+      assert {:error, %ArgumentError{message: msg}} =
+               Agent.Config.create_client_config(%{
+                 name: "claude-ish",
+                 provider: "anthropic-provider",
+                 thinking_level: 50
+               })
+
+      assert msg =~ "numeric"
+      assert msg =~ "budget_tokens"
+    end
+
+    test "create_client_config/1 accepts a numeric effort on an OpenAI-compatible provider" do
+      # The same number is legal where the wire has a numeric field — this is
+      # the measured V4.1-Flash case, where `50` is accepted as a JSON number.
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("ds-flash", "typhon")] end)
+
+      config = %{
+        providers: %{
+          "typhon" => %Nest.DotConfig.Provider{
+            name: "typhon",
+            base_url: "http://typhon.example/v1",
+            protocol: "openai"
+          }
+        },
+        models: %{}
+      }
+
+      Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
+      Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
+
+      assert {:ok, client_config} =
+               Agent.Config.create_client_config(%{
+                 name: "ds-flash",
+                 provider: "typhon",
+                 thinking_level: 50
+               })
+
+      assert client_config.thinking_effort === 50
+    end
+
     test "create_client_config/1 refuses a bare name several providers serve" do
       Mimic.stub(Nest.Models, :list, fn ->
         [
