@@ -13,6 +13,7 @@ import {
   THINKING_LEVELS,
 } from "./providerConstants";
 import { ProviderModelRow } from "./ProviderModelRow";
+import { ThinkingEffortInput } from "./ThinkingEffortInput";
 
 function Field({ label, children }) {
   return (
@@ -187,21 +188,12 @@ export function ProviderEditor({ provider, onChange, onRemove }) {
           />
         </Field>
         <Field label="Default Thinking Effort">
-          <select
-            value={provider.default_thinking_effort ?? ""}
-            onChange={(e) =>
-              set("default_thinking_effort", e.target.value || null)
-            }
-            className={inputCls}
-            aria-label="Default thinking effort"
-          >
-            <option value="">default</option>
-            {THINKING_LEVELS.map((l) => (
-              <option key={l} value={l}>
-                {l}
-              </option>
-            ))}
-          </select>
+          <ThinkingEffortInput
+            value={provider.default_thinking_effort}
+            onChange={(level) => set("default_thinking_effort", level)}
+            options={THINKING_LEVELS}
+            label="Default thinking effort"
+          />
         </Field>
         <Field label="Probe Base URL (discovery)">
           <input

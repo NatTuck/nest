@@ -140,7 +140,7 @@ defmodule NestWeb.LobbyChannel.Providers do
       "first_byte_timeout_seconds" => p.first_byte_timeout_seconds,
       "stream_idle_timeout_seconds" => p.stream_idle_timeout_seconds,
       "default_context_limit" => p.default_context_limit,
-      "default_thinking_effort" => effort_to_string(p.default_thinking_effort),
+      "default_thinking_effort" => p.default_thinking_effort,
       "probe_base_url" => p.probe_base_url,
       "auto_probe" => p.auto_probe,
       "expose_models" => p.expose_models,
@@ -154,7 +154,7 @@ defmodule NestWeb.LobbyChannel.Providers do
       "name" => m.name,
       "context_limit" => m.context_limit,
       "multi_modal" => m.multi_modal,
-      "thinking_effort" => effort_to_string(m.thinking_effort)
+      "thinking_effort" => m.thinking_effort
     }
   end
 
@@ -457,7 +457,4 @@ defmodule NestWeb.LobbyChannel.Providers do
   defp parse_effort(value) do
     DotConfig.parse_thinking_effort(value)
   end
-
-  defp effort_to_string(nil), do: nil
-  defp effort_to_string(effort), do: Atom.to_string(effort)
 end

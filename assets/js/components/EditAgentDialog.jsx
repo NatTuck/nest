@@ -23,9 +23,12 @@
 
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
+import {
+  DEFAULT_THINKING_LEVEL,
+  resolveThinkingOptions,
+} from "../utils/newSpaceForm";
 import { findModel, modelLabel, modelRef } from "../utils/modelRef";
-
-const DEFAULT_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh"];
+import { ThinkingEffortInput } from "./ThinkingEffortInput";
 
 export function EditAgentDialog({ open, onClose, current, onSave }) {
   const models = useStore((state) => state.models);
@@ -33,7 +36,9 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   // The select's value is a model *reference* (`"provider/name"`): the same
   // model name can be served by two providers, and only the pair identifies one.
   const [selectedRef, setSelectedRef] = useState("");
-  const [selectedThinking, setSelectedThinking] = useState("medium");
+  const [selectedThinking, setSelectedThinking] = useState(
+    DEFAULT_THINKING_LEVEL,
+  );
   const [saveError, setSaveError] = useState(null);
 
   // The agent's current values as primitives: `current` is a fresh object on
@@ -41,7 +46,7 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   // below and silently revert a selection the user just made.
   const currentName = current?.name ?? null;
   const currentProvider = current?.provider ?? null;
-  const currentThinking = current?.thinking_level ?? "medium";
+  const currentThinking = current?.thinking_level ?? DEFAULT_THINKING_LEVEL;
 
   // Initialize the form from the agent's current values whenever the
   // modal opens.
@@ -68,9 +73,9 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   // (a provider plus that same slashed name). Holding the raw ref would leave
   // the select showing nothing while Save still worked.
   const selectValue = selectedModel ? modelRef(selectedModel) : selectedRef;
-  const thinkingOptions = selectedModel?.thinking_levels?.length
-    ? selectedModel.thinking_levels
-    : DEFAULT_THINKING_LEVELS;
+  // The server already unioned the baseline list with whatever this model
+  // advertised, so its answer is used as-is (see `resolveThinkingOptions`).
+  const thinkingOptions = resolveThinkingOptions(models, selectValue);
 
   const handleReset = () => {
     setSelectedRef(
@@ -158,7 +163,7 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
                 setSelectedRef(e.target.value);
                 // Reset the thinking level on a model change so a
                 // stale choice isn't carried over.
-                setSelectedThinking("medium");
+                setSelectedThinking(DEFAULT_THINKING_LEVEL);
               }}
               className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
             >
@@ -178,18 +183,13 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
             >
               Thinking Level
             </label>
-            <select
-              id="edit-thinking-select"
+            <ThinkingEffortInput
               value={selectedThinking}
-              onChange={(e) => setSelectedThinking(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
-            >
-              {thinkingOptions.map((level) => (
-                <option key={level} value={level}>
-                  {level}
-                </option>
-              ))}
-            </select>
+              onChange={setSelectedThinking}
+              options={thinkingOptions}
+              label="Thinking Level"
+              inputId="edit-thinking-select"
+            />
           </div>
 
           {saveError && (

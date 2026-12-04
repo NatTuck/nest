@@ -53,7 +53,7 @@ defmodule Nest.Agents.Agent.Config do
   end
 
   @doc """
-  Resolve the effective thinking level for an agent, from the
+  Resolve the effective reasoning-effort level for an agent, from the
   model map and config defaults. Precedence:
 
     1. The explicit per-agent `thinking_level` in the model map
@@ -61,13 +61,19 @@ defmodule Nest.Agents.Agent.Config do
     2. The per-model `thinking-effort` in config.toml.
     3. The provider's `default-thinking-effort`.
     4. The global `default-thinking-effort`.
-    5. The hardcoded fallback `:medium`.
+    5. The hardcoded fallback `"low"`.
 
-  Returns `nil` only when the model map explicitly carries
-  `thinking_level: nil` *and* no config default resolves (an edge
-  case; in practice the fallback makes this `:medium`).
+  The value is an integer or a string (see `t:Nest.DotConfig.thinking_effort/0`),
+  never an atom: a numeric level must reach the provider as a JSON number, and a
+  provider may accept a free-text level this system has never heard of.
+
+  This answers "what did the user and the config ask for". It does **not**
+  reconcile that against what the model actually accepts — that is
+  `Nest.Models.ThinkingEffort.coerce/2`, applied by `create_client_config/1`
+  so every caller (start, model change, compaction, restore) gets the same
+  answer.
   """
-  @spec resolve_thinking_effort(map()) :: atom() | nil
+  @spec resolve_thinking_effort(map()) :: Nest.DotConfig.thinking_effort() | nil
   def resolve_thinking_effort(model) do
     explicit = model[:thinking_level] || model["thinking_level"]
 
@@ -114,7 +120,8 @@ defmodule Nest.Agents.Agent.Config do
   Addressed by `{provider, name}`, like every other model lookup: the same name
   on another provider is a different model with its own config.
   """
-  @spec configured_thinking_effort(String.t() | nil, String.t() | nil) :: atom() | nil
+  @spec configured_thinking_effort(String.t() | nil, String.t() | nil) ::
+          Nest.DotConfig.thinking_effort() | nil
   def configured_thinking_effort(nil, _model_name), do: nil
 
   def configured_thinking_effort(provider, model_name)
@@ -137,7 +144,8 @@ defmodule Nest.Agents.Agent.Config do
   Look up the provider-wide `default-thinking-effort` in DotConfig.
   Returns `nil` when absent.
   """
-  @spec configured_provider_default_thinking_effort(String.t() | nil) :: atom() | nil
+  @spec configured_provider_default_thinking_effort(String.t() | nil) ::
+          Nest.DotConfig.thinking_effort() | nil
   def configured_provider_default_thinking_effort(nil), do: nil
 
   def configured_provider_default_thinking_effort(provider_name) when is_binary(provider_name) do
@@ -157,7 +165,7 @@ defmodule Nest.Agents.Agent.Config do
   Look up the top-level `default-thinking-effort` in DotConfig.
   Returns `nil` when absent.
   """
-  @spec configured_global_default_thinking_effort() :: atom() | nil
+  @spec configured_global_default_thinking_effort() :: Nest.DotConfig.thinking_effort() | nil
   def configured_global_default_thinking_effort do
     case DotConfig.load() do
       {:ok, config} -> DotConfig.default_thinking_effort(config)

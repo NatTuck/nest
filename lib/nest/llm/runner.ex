@@ -238,6 +238,26 @@ defmodule Nest.LLM.Runner do
   def format_error({type, status, body}) when is_integer(status),
     do: "Error: HTTP #{status}: #{type}\n#{truncate_body(body)}"
 
+  # A provider that reports a failure *inside* an otherwise-successful stream.
+  # Measured on typhon:8002, which rejects an unsupported `reasoning_effort` with
+  # HTTP **200** and then these frames:
+  #
+  #     data: {"error":{"message":"request admission failed: ValueError: V4.1
+  #            reasoning_effort must be low, high, max, or an integer in 1..100",
+  #            "type":"server_error"}}
+  #     data: [DONE]
+  #
+  # There is no status and no body to render, so this map used to reach the
+  # catch-all below and print as `Error: %{"message" => ..., "type" => ...}` —
+  # visible, but unreadable, and it is the exact path a rejected effort takes.
+  # The provider's own message is the useful part, so it leads.
+  def format_error(%{"message" => message} = error) when is_binary(message) do
+    case error["type"] do
+      type when is_binary(type) and type != "" -> "Error: #{message} (#{type})"
+      _unstated -> "Error: #{message}"
+    end
+  end
+
   # Transport-level failure (connection refused, socket reset,
   # Finch timeout, etc.). `OpenAIClient.error_event_from_map/1`
   # tags transport failures with `status: :transport` and puts

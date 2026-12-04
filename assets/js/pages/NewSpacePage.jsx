@@ -28,11 +28,13 @@ import {
 import { vocationRequiresWorkspace } from "../utils/vocationWorkspace";
 import {
   DEFAULT_SANDBOX_BACKEND,
+  DEFAULT_THINKING_LEVEL,
   SANDBOX_BACKENDS,
   resolveThinkingOptions,
   sandboxBackendHelp,
   validateNewSpaceForm,
 } from "../utils/newSpaceForm";
+import { ThinkingEffortInput } from "../components/ThinkingEffortInput";
 
 // Re-export so existing imports (`NewSpacePage.test.jsx`) keep working.
 export { validateNewSpaceForm };
@@ -52,7 +54,9 @@ export function NewSpacePage() {
   // A model *reference* (`"provider/name"`), not a bare name: two providers may
   // serve the same name and only the pair identifies the endpoint.
   const [selectedModel, setSelectedModel] = useState("");
-  const [selectedThinking, setSelectedThinking] = useState("medium");
+  const [selectedThinking, setSelectedThinking] = useState(
+    DEFAULT_THINKING_LEVEL,
+  );
   const [workspacePath, setWorkspacePath] = useState("");
   // Network access is a space property, so it is chosen here and editable later
   // on the space's own page. `null` means "the user has not chosen": the value
@@ -277,7 +281,7 @@ export function NewSpacePage() {
               setSelectedModel(e.target.value);
               // Reset the thinking level to the global default on a
               // model change so a stale choice isn't carried over.
-              setSelectedThinking("medium");
+              setSelectedThinking(DEFAULT_THINKING_LEVEL);
             }}
             className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             disabled={isCreating}
@@ -303,19 +307,13 @@ export function NewSpacePage() {
           >
             Thinking Level
           </label>
-          <select
-            id="space-thinking-select"
+          <ThinkingEffortInput
             value={selectedThinking}
-            onChange={(e) => setSelectedThinking(e.target.value)}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-            disabled={isCreating}
-          >
-            {thinkingOptions.map((level) => (
-              <option key={level} value={level}>
-                {level}
-              </option>
-            ))}
-          </select>
+            onChange={setSelectedThinking}
+            options={thinkingOptions}
+            label="Thinking Level"
+            inputId="space-thinking-select"
+          />
         </div>
         {requiresWorkspace && (
           <div className="mb-6">

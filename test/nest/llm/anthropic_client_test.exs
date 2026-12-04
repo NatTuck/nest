@@ -167,15 +167,15 @@ defmodule Nest.LLM.AnthropicClientTest do
             {nil, nil, :absent, [text_block, tool_use_block]},
             # Thinking on with a signed block: it is replayed, signature and
             # all, between the text and the tool_use.
-            {:medium, signed, %{"type" => "enabled", "budget_tokens" => 8_000},
+            {"medium", signed, %{"type" => "enabled", "budget_tokens" => 8_000},
              [text_block, thinking_block, tool_use_block]},
             # Thinking on, but the stored block has no signature: unsigned
             # reasoning cannot be replayed, so it is dropped from the content
             # while the request still enables thinking.
-            {:high, %Part.Thinking{thinking: "just thinking", signature: nil},
+            {"high", %Part.Thinking{thinking: "just thinking", signature: nil},
              %{"type" => "enabled", "budget_tokens" => 16_000}, [text_block, tool_use_block]},
             # Thinking off: even a signed historical block is dropped.
-            {:off, signed, :absent, [text_block, tool_use_block]},
+            {"off", signed, :absent, [text_block, tool_use_block]},
             {nil, signed, :absent, [text_block, tool_use_block]}
           ] do
         parts =
@@ -270,17 +270,18 @@ defmodule Nest.LLM.AnthropicClientTest do
 
     test "derives the thinking budget from the effort level and the output allowance" do
       # The budget heuristic per level, against the default 32k allowance.
-      # `:xhigh` asks for 32k, but the budget never exceeds half the allowance.
-      # `high` is 16k, but half of an explicit 12k max_tokens is 6k. Half of
+      # `"xhigh"` asks for 32k, but the budget never exceeds half the allowance.
+      # `"high"` is 16k, but half of an explicit 12k max_tokens is 6k. Half of
       # 1.5k falls below Anthropic's 1k minimum, so thinking is omitted — while
-      # the requested max_tokens still flows through. `:off` and `nil` disable
-      # thinking by omitting the param entirely.
+      # the requested max_tokens still flows through. `"off"`, `"none"` and
+      # `nil` disable thinking by omitting the param entirely.
       for {effort, max_tokens, expected_max_tokens, expected_thinking} <- [
-            {:high, nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
-            {:xhigh, nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
-            {:high, 12_000, 12_000, %{"type" => "enabled", "budget_tokens" => 6_000}},
-            {:medium, 1_500, 1_500, :absent},
-            {:off, nil, 32_000, :absent},
+            {"high", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            {"xhigh", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            {"high", 12_000, 12_000, %{"type" => "enabled", "budget_tokens" => 6_000}},
+            {"medium", 1_500, 1_500, :absent},
+            {"none", nil, 32_000, :absent},
+            {"off", nil, 32_000, :absent},
             {nil, nil, 32_000, :absent}
           ] do
         payload =

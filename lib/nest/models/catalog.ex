@@ -11,6 +11,7 @@ defmodule Nest.Models.Catalog do
   """
 
   alias Nest.Models.MultiModal
+  alias Nest.Models.ThinkingEffort
 
   @doc """
   The merged model list for `state`. Static config wins over auto-discovery
@@ -51,7 +52,7 @@ defmodule Nest.Models.Catalog do
         "provider" => model.provider_name,
         "context_limit" => effective_context_limit(model, cache, providers),
         "multi_modal" => effective_multi_modal(model, auto),
-        "thinking_levels" => thinking_levels()
+        "thinking_levels" => thinking_levels(model, auto)
       }
     end)
   end
@@ -66,12 +67,17 @@ defmodule Nest.Models.Catalog do
   defp static_models(%{static_config: %{models: static}}) when is_map(static), do: static
   defp static_models(_state), do: %{}
 
-  # The thinking levels a model can be configured with. Phase 1
-  # exposes the full supported set for every model; narrowing per
-  # model from provider capability discovery is future work.
-  defp thinking_levels do
-    Nest.DotConfig.thinking_efforts()
-    |> Enum.map(&to_string/1)
+  # The reasoning-effort levels a model accepts.
+  #
+  # Three sources, per the operator's rule: the *listed* levels always work,
+  # *probed* levels add whatever the model advertises on top, and free text is
+  # always permitted. So this is a union, never a narrowing — a level the model
+  # turns out to reject surfaces as the provider's own 400, which the UI shows.
+  #
+  # The capability is keyed by `{provider, name}` because two providers may
+  # serve the same name and disagree about what it accepts.
+  defp thinking_levels(model, auto) do
+    ThinkingEffort.effective(model, auto)
   end
 
   defp effective_context_limit(model, cache, providers) do

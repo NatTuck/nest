@@ -11,7 +11,7 @@
  * is mocked so tests can drive the success/error callbacks directly.
  */
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
+import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useParams } from "react-router-dom";
 
 let mockState = { models: [], blueprints: [], vocations: [] };
@@ -261,8 +261,13 @@ describe("NewSpacePage", () => {
 
     const select = screen.getByLabelText("Sandbox");
     expect(select).toHaveValue(DEFAULT_SANDBOX_BACKEND);
+    // Scoped to this select: "none" is also a reasoning-effort level, and the
+    // thinking control's <datalist> puts its suggestions in the accessibility
+    // tree as options too.
     for (const backend of SANDBOX_BACKENDS) {
-      expect(screen.getByRole("option", { name: backend })).toBeInTheDocument();
+      expect(
+        within(select).getByRole("option", { name: backend }),
+      ).toBeInTheDocument();
     }
     expect(screen.getByText(sandboxBackendHelp("bwrap"))).toBeInTheDocument();
   });
@@ -330,7 +335,7 @@ describe("NewSpacePage", () => {
     expect(model).toEqual({
       name: "gpt-4o",
       provider: "backup",
-      thinking_level: "medium",
+      thinking_level: "low",
     });
   });
 
@@ -471,7 +476,7 @@ describe("NewSpacePage", () => {
     expect(model).toEqual({
       name: "gpt-4o",
       provider: "openai",
-      thinking_level: "medium",
+      thinking_level: "low",
     });
     expect(vocationId).toBeNull();
     expect(typeof onOk).toBe("function");
@@ -648,7 +653,7 @@ describe("NewSpacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
 
     const [model] = mocks.createSpace.mock.calls[0];
-    expect(model).toEqual({ name: "gpt-4", thinking_level: "medium" });
+    expect(model).toEqual({ name: "gpt-4", thinking_level: "low" });
   });
 
   it("shows the server's reason, or a generic message when it sent none", () => {

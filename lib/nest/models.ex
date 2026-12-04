@@ -114,7 +114,13 @@ defmodule Nest.Models do
       (`%{"input" => ["image"]}`): an explicit static `multi-modal`
       verbatim, with the scan's detection as a fill-in when static
       config sets nothing
-    * `"thinking_levels"` — Thinking levels the model accepts
+    * `"thinking_levels"` — the reasoning-effort levels to offer for this
+      model: `Nest.DotConfig.thinking_levels/0` (always) unioned with whatever
+      the provider's `/models` body advertised (if anything). It is a set of
+      *suggestions*, never a constraint — the picker also accepts free text and
+      numbers, and a level a model turns out to reject is reported by the
+      model's own error rather than filtered out here. See
+      `Nest.Models.ThinkingEffort`.
   """
   @spec list() :: [map()]
   def list, do: GenServer.call(__MODULE__, :list)
@@ -618,7 +624,8 @@ defmodule Nest.Models do
            name: entry.name,
            provider_name: provider.name,
            context_limit: nil,
-           multi_modal: MultiModal.resolve(provider, entry.name, entry.multi_modal)
+           multi_modal: MultiModal.resolve(provider, entry.name, entry.multi_modal),
+           thinking_levels: entry.thinking_levels
          }}
       end)
       |> Map.new()

@@ -54,7 +54,8 @@ defmodule Nest.Agents.Agent.ConfigTest do
     # DotConfig.load returns a config whose DotConfig.Model /
     # DotConfig.Provider structs carry per-model and per-provider
     # thinking defaults. The `thinking_effort` fields are already
-    # normalized atoms (parsing happens in DotConfig.parse_config).
+    # normalized by `DotConfig.parse_thinking_effort/1` — an integer for a
+    # numeric level, a string for a named one or free text.
     defp config_with(model_effort, provider_effort, global_effort) do
       model = %Nest.DotConfig.Model{
         name: "test-model",
@@ -76,53 +77,53 @@ defmodule Nest.Agents.Agent.ConfigTest do
     end
 
     test "an explicit model-map thinking_level beats config defaults" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(:off, :high, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with("off", "high", "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider",
                thinking_level: "xhigh"
-             }) == :xhigh
+             }) == "xhigh"
     end
 
     test "per-model thinking-effort beats provider and global defaults" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(:off, :high, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with("off", "high", "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :off
+               "off"
     end
 
     test "provider default beats the global default" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, :high, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, "high", "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :high
+               "high"
     end
 
     test "global default applies when neither model nor provider sets one" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, nil, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, nil, "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :low
+               "low"
     end
 
-    test "falls back to :medium when nothing is configured" do
+    test "falls back to the documented default when nothing is configured" do
       Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, nil, nil) end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :medium
+               "low"
     end
   end
 

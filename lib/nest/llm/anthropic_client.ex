@@ -224,16 +224,26 @@ defmodule Nest.LLM.AnthropicClient do
   end
 
   # Thinking (extended reasoning) is normalized across providers. For
-  # Anthropic, an enabled level sets the `thinking` param with a
-  # budget heuristic per level; `:off` and `nil` omit it (Anthropic
-  # disables thinking by omitting the param). The requested budget is
-  # capped at half the output allowance so thinking can never consume
-  # the whole reply; when that cap falls below Anthropic's minimum we
-  # omit thinking rather than send an invalid budget.
-  @thinking_budgets %{low: 4_000, medium: 8_000, high: 16_000, xhigh: 32_000}
+  # Anthropic the wire parameter is a token *budget*, not a level, so a level
+  # is mapped to a budget here. `"off"`, `"none"` and `nil` omit the param
+  # entirely — that is Anthropic's own way of disabling thinking.
+  #
+  # Anthropic has no numeric or free-text effort, so a value this map does not
+  # know is not expressible here; `Nest.Models.ThinkingEffort.coerce/2` is what
+  # keeps one from being chosen for an Anthropic-protocol provider, and the
+  # `Map.get` below is the defensive fallback (omit, rather than crash the
+  # request with a `Map.fetch!` error on a level the map has never seen).
+  @thinking_budgets %{
+    "minimal" => 2_000,
+    "low" => 4_000,
+    "medium" => 8_000,
+    "high" => 16_000,
+    "xhigh" => 32_000,
+    "max" => 64_000
+  }
 
   defp maybe_put_thinking(payload, nil, _max_tokens), do: payload
-  defp maybe_put_thinking(payload, :off, _max_tokens), do: payload
+  defp maybe_put_thinking(payload, level, _max_tokens) when level in ["off", "none"], do: payload
 
   defp maybe_put_thinking(payload, level, max_tokens) do
     case thinking_budget(level, max_tokens) do
@@ -243,8 +253,14 @@ defmodule Nest.LLM.AnthropicClient do
   end
 
   defp thinking_budget(level, max_tokens) do
-    budget = min(Map.fetch!(@thinking_budgets, level), div(max_tokens, 2))
-    if budget >= @min_thinking_budget, do: budget, else: nil
+    case Map.get(@thinking_budgets, level) do
+      nil ->
+        nil
+
+      requested ->
+        budget = min(requested, div(max_tokens, 2))
+        if budget >= @min_thinking_budget, do: budget, else: nil
+    end
   end
 
   # The first `{:system, _}` message in `request.messages` is the
@@ -385,10 +401,10 @@ defmodule Nest.LLM.AnthropicClient do
     |> Enum.map(&media_block/1)
   end
 
-  # Thinking is "off" for `nil` and `:off` (matching
-  # `maybe_put_thinking/2`, which omits the top-level `thinking`
-  # param for both).
-  defp thinking_enabled?(effort), do: effort not in [nil, :off]
+  # Thinking is off for `nil`, `"off"` and `"none"` — matching
+  # `maybe_put_thinking/3`, which omits the top-level `thinking` param for all
+  # three. The strings are the two spellings in the wild for "no thinking".
+  defp thinking_enabled?(effort), do: effort not in [nil, "off", "none"]
 
   defp excluded_thinking(parts, thinking?) do
     Enum.reject(parts || [], &exclude_thinking?(&1, thinking?))

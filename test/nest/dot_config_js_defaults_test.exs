@@ -41,4 +41,36 @@ defmodule Nest.DotConfigJsDefaultsTest do
              "export const PROTOCOLS = " <>
                "[#{Enum.map_join(FieldValidation.protocols(), ", ", &inspect/1)}];"
   end
+
+  test "the reasoning-effort vocabulary matches the server's" do
+    # The picker offers these as suggestions, and a level it does not know is
+    # still typable — but a level the *server* knows and the picker does not
+    # would be a discovery failure for the operator, so the two lists are
+    # pinned together here rather than left to drift.
+    source =
+      File.read!(Path.join(File.cwd!(), "assets/js/components/providerConstants.js"))
+
+    assert source =~
+             "export const THINKING_LEVELS = [\n" <>
+               Enum.map_join(DotConfig.thinking_levels(), ",\n", &("  " <> inspect(&1))) <>
+               ",\n];"
+  end
+
+  test "the reasoning-effort default matches the server's" do
+    # Both the new-space form and the spawn dialog send this explicitly, and the
+    # server falls back to the same value. A drift here would mean the UI states
+    # one level while an unconfigured agent runs at another.
+    new_space = File.read!(Path.join(File.cwd!(), "assets/js/utils/newSpaceForm.js"))
+
+    assert new_space =~
+             "export const DEFAULT_THINKING_LEVEL = " <>
+               inspect(DotConfig.default_thinking_effort()) <> ";"
+
+    # The spawn dialog has no thinking control, so it names the value inline.
+    spawn = File.read!(Path.join(File.cwd!(), "assets/js/components/SpawnAgentDialog.jsx"))
+
+    assert spawn =~
+             "const DEFAULT_THINKING_LEVEL = " <>
+               inspect(DotConfig.default_thinking_effort()) <> ";"
+  end
 end
