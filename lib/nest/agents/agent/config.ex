@@ -53,27 +53,55 @@ defmodule Nest.Agents.Agent.Config do
     end
   end
 
-  # A numeric level has no spelling on the Anthropic protocol, whose knob is a
-  # token *budget* (`budget_tokens`), not a level. Sending one would mean
-  # inventing a conversion from "50" to a budget, and the measurement does not
-  # support one (the middle of the 1..100 range is not established as
-  # monotonic), so the level is refused at selection time instead of being
-  # dropped silently — a dropped level would leave the agent thinking it had
-  # asked for something it never sent.
+  # A level the protocol cannot express must be refused rather than dropped.
   #
-  # Only an *explicitly chosen* numeric level can reach this: every configured
-  # default is a named level, and an unnamed level resolves to `"low"`.
-  defp check_effort_protocol(%ClientConfig{client: AnthropicClient}, effort)
-       when is_integer(effort) do
-    {:error,
-     ArgumentError.exception(
-       "reasoning effort #{effort} is numeric, and the Anthropic protocol has no " <>
-         "numeric effort (its `budget_tokens` is a token count). Choose a named " <>
-         "level for this model, or a model on an OpenAI-compatible provider."
-     )}
+  # The Anthropic wire knob is a token *budget* (`budget_tokens`), not a level,
+  # so it has no numeric effort and no room for a free-text one. Inventing a
+  # conversion is not available either: the middle of the measured 1..100 range
+  # is not established as monotonic, so "50 -> N tokens" would be a guess.
+  #
+  # The alternative — omitting the param — is worse than a refusal: the agent
+  # would run at a different effort than the one asked for, with nothing said.
+  # `AnthropicClient.thinking_levels/0` is the authority, so the refusal and the
+  # mapping cannot disagree.
+  #
+  # Only an explicitly chosen level can reach this: every configured default is
+  # a named level, and an unnamed level resolves to `"low"`.
+  @doc """
+  Whether `effort` can actually be sent over `client_config`'s protocol.
+
+  Public because it is a property of the *pair* (protocol, level) rather than of
+  the agent-creation path: the compaction summarizer builds its own client
+  config and must apply the same rule, or a summarizer model could be configured
+  with a level it silently never sends.
+
+  Returns `:ok`, or `{:error, {:invalid_effort, message}}`.
+  """
+  @spec check_effort_protocol(ClientConfig.t(), Nest.DotConfig.thinking_effort() | nil) ::
+          :ok | {:error, {:invalid_effort, String.t()}}
+  def check_effort_protocol(%ClientConfig{client: AnthropicClient}, effort)
+      when not is_nil(effort) do
+    expressible =
+      effort in ["off", "none"] or
+        (is_binary(effort) and effort in AnthropicClient.thinking_levels())
+
+    if expressible do
+      :ok
+    else
+      {:error, {:invalid_effort, unexpressible_message(effort)}}
+    end
   end
 
-  defp check_effort_protocol(_client_config, _effort), do: :ok
+  def check_effort_protocol(_client_config, _effort), do: :ok
+
+  defp unexpressible_message(effort) do
+    levels = Enum.map_join(AnthropicClient.thinking_levels(), ", ", &inspect/1)
+
+    ~s(Reasoning effort #{inspect(effort)} cannot be sent to an Anthropic-protocol model: ) <>
+      ~s(that protocol's knob is a token budget, so it accepts #{levels}, "off" or "none". ) <>
+      ~s(Choose one of those, or a model on an OpenAI-compatible provider, ) <>
+      ~s(which takes named levels and numbers.)
+  end
 
   @doc """
   Resolve the effective reasoning-effort level for an agent, from the
@@ -90,11 +118,13 @@ defmodule Nest.Agents.Agent.Config do
   never an atom: a numeric level must reach the provider as a JSON number, and a
   provider may accept a free-text level this system has never heard of.
 
-  This answers "what did the user and the config ask for". It does **not**
-  reconcile that against what the model actually accepts — that is
-  `Nest.Models.ThinkingEffort.coerce/2`, applied by `create_client_config/1`
-  so every caller (start, model change, compaction, restore) gets the same
-  answer.
+  This answers "what did the user and the config ask for". It deliberately does
+  **not** reconcile that against what the model accepts: the rule for reasoning
+  effort is additive, so a level is offered and sent, and the model's own error
+  reports a level it does not take. The one exception is a level the *protocol*
+  cannot express at all, which `check_effort_protocol/2` refuses — and every
+  path that builds a client config for a real call applies it, including the
+  compaction summarizer.
   """
   @spec resolve_thinking_effort(map()) :: Nest.DotConfig.thinking_effort() | nil
   def resolve_thinking_effort(model) do

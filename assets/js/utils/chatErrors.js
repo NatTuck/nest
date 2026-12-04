@@ -75,6 +75,14 @@ export function describeEditError(err) {
       return "Agent is busy. Wait for the current chat to finish before editing.";
     case "invalid_model":
       return "That model isn't configured on the server.";
+    case "invalid_effort":
+      // The server words this one: it names the level that could not be sent
+      // and the levels that would work, which is more specific than anything
+      // the browser could say from the code alone. Falling back to the code
+      // keeps a payload without a message from rendering nothing.
+      return (
+        err?.message ?? "That reasoning level can't be sent to this model."
+      );
     case "context_overflow":
       return "The conversation is too full to record the change. Compact or start a new session.";
     case "not_found":

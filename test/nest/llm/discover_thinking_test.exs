@@ -84,7 +84,9 @@ defmodule Nest.LLM.DiscoverThinkingTest do
     test "a knob that exists without a published value set is not a claim" do
       # `supported_parameters` naming `reasoning_effort` says the parameter is
       # accepted, not which values it takes. Answering with a guessed set would
-      # be a false claim, so this stays silence.
+      # be a false claim, so it is ignored — the answer is "nothing advertised",
+      # which the caller unions onto the baseline rather than treating as a
+      # negative.
       assert Discover.extract_thinking_levels_from_model(%{
                "id" => "openai/gpt-6.2-sol",
                "supported_parameters" => ["reasoning_effort", "tools", "temperature"]

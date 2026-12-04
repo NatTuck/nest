@@ -1,7 +1,8 @@
 defmodule NestWeb.LobbyChannel.ProvidersTest do
   @moduledoc """
-  Tests for the LobbyChannel `providers/0` serializer and the
-  `save_providers` handler.
+  Tests for the `save_providers` handler: what it persists, and what it
+  refuses. The `providers/0` serializer (and its save/read round trip) lives in
+  `providers_serialize_test.exs`.
 
   Runs `async: true`. The `"lobby"` PubSub topic *is* process-global, so a
   concurrent test's save lands in this test's mailbox too — which is why the
@@ -24,10 +25,7 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
   alias Nest.Accounts
   alias Nest.Accounts.Invite, as: InviteSchema
   alias Nest.Accounts.User, as: UserSchema
-  alias Nest.DotConfig.Provider
-  alias Nest.DotConfig.Writer
   alias Nest.Repo
-  alias NestWeb.LobbyChannel.Providers
 
   setup do
     local_file =

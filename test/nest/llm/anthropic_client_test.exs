@@ -276,8 +276,17 @@ defmodule Nest.LLM.AnthropicClientTest do
       # the requested max_tokens still flows through. `"off"`, `"none"` and
       # `nil` disable thinking by omitting the param entirely.
       for {effort, max_tokens, expected_max_tokens, expected_thinking} <- [
+            {"minimal", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 2_000}},
+            {"medium", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 8_000}},
             {"high", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            # `xhigh` asks for 32k and `max` for 64k, but the budget never
+            # exceeds half the allowance — so at the default 32k allowance both
+            # resolve to 16k, the same as `high`. A higher level needs a bigger
+            # `max_tokens` to mean anything, which is why this cap is stated
+            # rather than left to be discovered.
             {"xhigh", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            {"max", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            {"max", 256_000, 256_000, %{"type" => "enabled", "budget_tokens" => 64_000}},
             {"high", 12_000, 12_000, %{"type" => "enabled", "budget_tokens" => 6_000}},
             {"medium", 1_500, 1_500, :absent},
             {"none", nil, 32_000, :absent},

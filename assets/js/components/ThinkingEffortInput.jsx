@@ -11,10 +11,10 @@
  *   * a number, for a model that takes a numeric range (V4.1-Flash: 1..100).
  *
  * The typed value is passed through as a string and normalised by the server
- * (`Nest.DotConfig.parse_thinking_effort/1`), which is the one place that
- * decides a digit-only string means the integer it spells. That is what keeps
- * `"50"` and `50` from meaning different things: the number reaches the wire as
- * a JSON number, which is the only form V4.1-Flash accepts.
+ * (`Nest.DotConfig.ThinkingEffort.parse/1`), which is the one place that decides
+ * a digit-only string means the integer it spells. That is what keeps `"50"` and
+ * `50` from meaning different things: the number reaches the wire as a JSON
+ * number, which is the only form V4.1-Flash accepts.
  *
  * An empty field means "not stated" and is sent as `null`, letting the server's
  * configured default apply — it is not the same as `"none"`, which is a level
@@ -23,13 +23,15 @@
 
 import { useId } from "react";
 
-/** The form-sized control (a modal field). */
+/** The modal-field size (`EditAgentDialog`). */
 const FIELD_CLASS =
   "w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm";
 
-/** The row-sized control (the provider editor's dense model row). */
+/** The dense row size (the provider editor's model row). */
 const ROW_CLASS =
   "w-32 px-2 py-1 text-sm border border-gray-300 rounded-md outline-none focus:ring-2 focus:ring-blue-500";
+
+const VARIANT_CLASS = { field: FIELD_CLASS, row: ROW_CLASS };
 
 /**
  * @param {object} props
@@ -37,10 +39,17 @@ const ROW_CLASS =
  * @param {(value: string|number|null) => void} props.onChange — called with the
  *   raw text, or `null` when cleared; the server normalises it.
  * @param {string[]} props.options — levels to offer as suggestions.
- * @param {string} props.label — accessible name, and the visible label where
- *   the caller renders one.
+ * @param {string} props.label — accessible name.
  * @param {string} [props.inputId] — id for the `<input>`, for a `<label for>`.
  * @param {"field"|"row"} [props.variant] — which size to render.
+ * @param {boolean} [props.disabled] — disable the control while a submit is in
+ *   flight. A host that disables its other fields must disable this one too, or
+ *   the form can change underneath the request it already sent.
+ * @param {string} [props.className] — replaces the variant's classes entirely.
+ *   A host whose fields are a different size (the New Space page's `px-4 py-3`
+ *   fields) passes its own full class string; it *replaces* rather than merges,
+ *   because two overlapping Tailwind sizes resolve by stylesheet order rather
+ *   than by attribute order, which is not something a caller can reason about.
  */
 export function ThinkingEffortInput({
   value,
@@ -49,6 +58,8 @@ export function ThinkingEffortInput({
   label,
   inputId,
   variant = "field",
+  disabled = false,
+  className,
 }) {
   const listId = useId();
 
@@ -66,7 +77,8 @@ export function ThinkingEffortInput({
         placeholder={variant === "row" ? "thinking-effort" : "default"}
         autoComplete="off"
         spellCheck={false}
-        className={variant === "row" ? ROW_CLASS : FIELD_CLASS}
+        disabled={disabled}
+        className={className ?? VARIANT_CLASS[variant]}
       />
       <datalist id={listId}>
         {options.map((level) => (

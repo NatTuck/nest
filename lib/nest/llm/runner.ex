@@ -252,9 +252,11 @@ defmodule Nest.LLM.Runner do
   # visible, but unreadable, and it is the exact path a rejected effort takes.
   # The provider's own message is the useful part, so it leads.
   def format_error(%{"message" => message} = error) when is_binary(message) do
+    body = truncate_body(message)
+
     case error["type"] do
-      type when is_binary(type) and type != "" -> "Error: #{message} (#{type})"
-      _unstated -> "Error: #{message}"
+      type when is_binary(type) and type != "" -> "Error: #{body} (#{type})"
+      _unstated -> "Error: #{body}"
     end
   end
 

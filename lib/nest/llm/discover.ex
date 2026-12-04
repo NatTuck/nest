@@ -95,7 +95,7 @@ defmodule Nest.LLM.Discover do
   advertised", never as "no support". `Nest.Models.ThinkingEffort` unions what
   is found here onto the baseline list, so an omission costs nothing.
 
-  Four shapes are recognized, most explicit first:
+  Three shapes are read, most explicit first:
 
     * `"effort": {"supported_levels": [...], "default_level": "..."}`
       (measured: DeepSeek's own `/v1/models`)
@@ -103,9 +103,11 @@ defmodule Nest.LLM.Discover do
       (measured: OpenRouter, 352 of 468 models)
     * top-level `"thinking_levels": [...]`
       (measured: the typhon/resin endpoint)
-    * `"supported_parameters"` naming `"reasoning_effort"` — the knob exists but
-      the accepted values are not published, so this yields `[]`: an unknown,
-      never a guess.
+
+  A `"supported_parameters"` list naming `"reasoning_effort"` is deliberately
+  **not** read. It says the knob exists, not which values it takes, so the only
+  honest answer from it is "nothing advertised" — which is what the catch-all
+  already returns.
 
   Entries are kept as strings and only non-empty binaries survive, because that
   is what goes into a level list. A numeric level is not readable from any

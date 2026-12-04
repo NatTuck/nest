@@ -82,12 +82,4 @@ defmodule Nest.Models.ThinkingEffortTest do
       assert ThinkingEffort.effective(model("m", "p"), auto) == DotConfig.thinking_levels()
     end
   end
-
-  describe "advertised/1" do
-    test "reads a discovered entry's levels, and nothing from an absent one" do
-      assert ThinkingEffort.advertised(%DotConfig.Model{thinking_levels: ["low"]}) == ["low"]
-      assert ThinkingEffort.advertised(nil) == []
-      assert ThinkingEffort.advertised(%{name: "no levels"}) == []
-    end
-  end
 end

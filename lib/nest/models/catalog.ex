@@ -52,7 +52,14 @@ defmodule Nest.Models.Catalog do
         "provider" => model.provider_name,
         "context_limit" => effective_context_limit(model, cache, providers),
         "multi_modal" => effective_multi_modal(model, auto),
-        "thinking_levels" => thinking_levels(model, auto)
+        # The reasoning-effort levels to offer. Three sources, per the
+        # operator's rule: the *listed* levels always work, whatever the model
+        # *advertises* is added on top, and free text is always permitted — a
+        # union, never a narrowing, so a level the model turns out to reject
+        # surfaces as the provider's own error rather than being pre-emptively
+        # hidden here. Keyed by `{provider, name}` because two providers may
+        # serve the same name and disagree about what it accepts.
+        "thinking_levels" => ThinkingEffort.effective(model, auto)
       }
     end)
   end
@@ -66,19 +73,6 @@ defmodule Nest.Models.Catalog do
 
   defp static_models(%{static_config: %{models: static}}) when is_map(static), do: static
   defp static_models(_state), do: %{}
-
-  # The reasoning-effort levels a model accepts.
-  #
-  # Three sources, per the operator's rule: the *listed* levels always work,
-  # *probed* levels add whatever the model advertises on top, and free text is
-  # always permitted. So this is a union, never a narrowing — a level the model
-  # turns out to reject surfaces as the provider's own 400, which the UI shows.
-  #
-  # The capability is keyed by `{provider, name}` because two providers may
-  # serve the same name and disagree about what it accepts.
-  defp thinking_levels(model, auto) do
-    ThinkingEffort.effective(model, auto)
-  end
 
   defp effective_context_limit(model, cache, providers) do
     cond do

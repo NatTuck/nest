@@ -100,7 +100,7 @@ defmodule Nest.Agents.Agent.RestoreTest do
       first_byte_timeout: 5_000,
       stream_idle_timeout: 5_000,
       model: "test-model",
-      thinking_effort: :high
+      thinking_effort: "high"
     }
 
     %Nest.Agents.Agent{

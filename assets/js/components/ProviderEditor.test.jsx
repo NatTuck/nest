@@ -473,7 +473,7 @@ describe("ProviderEditor", () => {
     expect(updated.default_context_limit).toBe(123);
   });
 
-  it("selects and clears the default thinking effort", () => {
+  it("sets and clears the default thinking effort", () => {
     const onChange = vi.fn();
     render(
       <ProviderEditor
@@ -624,7 +624,7 @@ describe("ProviderModelRow", () => {
     expect(onChange).toHaveBeenCalledWith({ ...model, context_limit: 256 });
   });
 
-  it("clears thinking effort when the select is reset to default", () => {
+  it("clears thinking effort when the field is emptied", () => {
     const onChange = vi.fn();
     const model = { name: "m1", context_limit: null, thinking_effort: "high" };
     render(

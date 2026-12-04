@@ -306,11 +306,14 @@ defmodule Nest.LLM.OpenAIClientTest do
         refute Map.has_key?(payload, "chat_template_kwargs")
       end
 
-      # "xhigh" is Anthropic's own level and is not universally understood by
-      # OpenAI-compatible servers, so it degrades to "high".
+      # "xhigh" is sent as itself. It used to be rewritten to "high" on the
+      # theory that OpenAI-compatible servers would reject it, which made the
+      # level unusable everywhere instead of only where it is unsupported: a
+      # server that understands it never received it. The model's own error is
+      # the authority, and it is visible.
       xhigh = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: "xhigh"}, [])
 
-      assert xhigh["reasoning_effort"] == "high"
+      assert xhigh["reasoning_effort"] == "xhigh"
 
       # A numeric level goes out as a JSON *number*. Measured against
       # V4.1-Flash: `50` is accepted, `"50"` is rejected with "must be an

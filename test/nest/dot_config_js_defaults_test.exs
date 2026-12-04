@@ -2,14 +2,25 @@ defmodule Nest.DotConfigJsDefaultsTest do
   @moduledoc """
   The Providers editor's copies are the server's values.
 
-  `assets/js/components/providerConstants.js` cannot read `Nest.DotConfig` — the
-  browser has no config file — so two things are written down twice: the two
-  silence bounds, and the protocols a provider may name. This pins both copies:
-  changing a default in `lib/nest/dot_config.ex` without the editor's
-  placeholder fails here, instead of leaving the GUI telling an operator that
-  leaving a field blank means the old number — and adding a protocol on one side
-  only fails here, instead of the editor offering a value the config refuses at
-  load (or the config accepting one the editor cannot express).
+  The browser cannot read `Nest.DotConfig` — it has no config file — so four
+  things are written down twice: the two silence bounds, the protocols a
+  provider may name, the reasoning-effort vocabulary, and the default
+  reasoning-effort level. This pins every copy:
+
+    * changing a silence default in `lib/nest/dot_config.ex` without the
+      editor's placeholder fails here, instead of leaving the GUI telling an
+      operator that leaving a field blank means the old number;
+    * adding a protocol on one side only fails here, instead of the editor
+      offering a value the config refuses at load (or the config accepting one
+      the editor cannot express);
+    * changing the effort vocabulary on one side only fails here, instead of the
+      picker suggesting a level the server rejects, or hiding one it accepts;
+    * changing the default effort on one side only fails here, instead of the UI
+      stating one level while an unconfigured agent runs at another.
+
+  The effort vocabulary is pinned through `providerConstants.js`, which is its
+  single definition in JS — `newSpaceForm.js` re-exports that same list rather
+  than keeping a second copy.
 
   The file is read directly rather than through `Nest.Test.SourceScan`, which
   exists to spread a tree-wide credo scan over the schedulers; this is one

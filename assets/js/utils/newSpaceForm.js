@@ -3,28 +3,23 @@
  * keep the page component under the source-line cap.
  */
 
+import { THINKING_LEVELS } from "../components/providerConstants";
 import { findModel } from "./modelRef";
 
 /**
- * The reasoning-effort levels this system knows by name, in ascending effort
- * order. Mirrors `Nest.DotConfig.thinking_levels/0`, which is the server's
- * authority — `test/nest/dot_config_js_defaults_test.exs` pins the two
- * together so they cannot drift.
+ * The reasoning-effort levels to offer when a model's own list is unavailable.
  *
- * This is a *vocabulary*, not a constraint. The picker also accepts free text
- * (a provider may invent a level) and numbers (V4.1-Flash takes 1..100), so a
- * level missing from this list is still selectable and still sent.
+ * This is `providerConstants.js`'s `THINKING_LEVELS`, re-exported under the name
+ * the forms use, rather than a second copy: one list is pinned to the server's
+ * `Nest.DotConfig.thinking_levels/0` by
+ * `test/nest/dot_config_js_defaults_test.exs`, and a second unpinned copy would
+ * be free to drift from it while looking authoritative.
+ *
+ * The list is a *vocabulary*, not a constraint — the picker also accepts free
+ * text (a provider may invent a level) and numbers (V4.1-Flash takes 1..100), so
+ * a level missing from it is still selectable and still sent.
  */
-export const DEFAULT_THINKING_LEVELS = [
-  "off",
-  "none",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-];
+export const DEFAULT_THINKING_LEVELS = THINKING_LEVELS;
 
 /**
  * The reasoning-effort value a new agent starts with. The server's default is

@@ -224,15 +224,21 @@ defmodule Nest.LLM.AnthropicClient do
   end
 
   # Thinking (extended reasoning) is normalized across providers. For
-  # Anthropic the wire parameter is a token *budget*, not a level, so a level
-  # is mapped to a budget here. `"off"`, `"none"` and `nil` omit the param
+  # Anthropic the wire parameter is a token *budget*, not a level, so a level is
+  # mapped to a budget here. `"off"`, `"none"` and `nil` omit the param
   # entirely — that is Anthropic's own way of disabling thinking.
   #
-  # Anthropic has no numeric or free-text effort, so a value this map does not
-  # know is not expressible here; `Nest.Models.ThinkingEffort.coerce/2` is what
-  # keeps one from being chosen for an Anthropic-protocol provider, and the
-  # `Map.get` below is the defensive fallback (omit, rather than crash the
-  # request with a `Map.fetch!` error on a level the map has never seen).
+  # This protocol has no numeric and no free-text effort: its knob is a token
+  # count, so an arbitrary level cannot be expressed. A value outside this map
+  # is therefore refused before a request is built
+  # (`Nest.Agents.Agent.Config.check_effort_protocol/2`), which is what keeps a
+  # level from being silently dropped. The lookups below stay defensive because
+  # `format_request_payload/2` is also reached from the api_log rebuild path,
+  # where a stored row is rendered rather than a new request being chosen.
+  #
+  # The budget is capped at half the output allowance, so a level can be
+  # unreachable at a small allowance: with the default 32k allowance every level
+  # from `"high"` up resolves to 16k.
   @thinking_budgets %{
     "minimal" => 2_000,
     "low" => 4_000,
@@ -241,6 +247,15 @@ defmodule Nest.LLM.AnthropicClient do
     "xhigh" => 32_000,
     "max" => 64_000
   }
+
+  # The levels this protocol can express. Public because it is the authority
+  # `check_effort_protocol/2` consults — one list, so the refusal and the mapping
+  # cannot disagree.
+  @doc """
+  The reasoning-effort levels the Anthropic protocol can express.
+  """
+  @spec thinking_levels() :: [String.t()]
+  def thinking_levels, do: Map.keys(@thinking_budgets)
 
   defp maybe_put_thinking(payload, nil, _max_tokens), do: payload
   defp maybe_put_thinking(payload, level, _max_tokens) when level in ["off", "none"], do: payload
@@ -286,7 +301,14 @@ defmodule Nest.LLM.AnthropicClient do
   end
 
   defp build_base_payload(request, conversation_messages, max_tokens) do
-    thinking? = thinking_enabled?(request.thinking_effort)
+    # Whether thinking is on is decided by whether a budget actually resolved,
+    # not by the level's spelling. Deriving it from the budget is what keeps the
+    # request internally consistent: a level that maps to no budget (unknown to
+    # this protocol, or capped below Anthropic's minimum) drops the historical
+    # signed thinking blocks *and* omits the param. Deriving it from the name
+    # instead let the two disagree, so the wire carried thinking blocks while
+    # thinking was disabled — which Anthropic rejects.
+    thinking? = thinking_budget(request.thinking_effort, max_tokens) != nil
 
     %{
       "model" => request.model,
@@ -400,11 +422,6 @@ defmodule Nest.LLM.AnthropicClient do
     |> Enum.reject(&MapSet.member?(result_ids, &1.tool_call_id))
     |> Enum.map(&media_block/1)
   end
-
-  # Thinking is off for `nil`, `"off"` and `"none"` — matching
-  # `maybe_put_thinking/3`, which omits the top-level `thinking` param for all
-  # three. The strings are the two spellings in the wild for "no thinking".
-  defp thinking_enabled?(effort), do: effort not in [nil, "off", "none"]
 
   defp excluded_thinking(parts, thinking?) do
     Enum.reject(parts || [], &exclude_thinking?(&1, thinking?))

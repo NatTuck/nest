@@ -34,6 +34,14 @@ defmodule NestWeb.ErrorPayload do
     %{"reason" => "config_file_not_regular", "path" => path, "type" => Atom.to_string(type)}
   end
 
+  # A refusal that carries its own explanation: the reasoning-effort one names
+  # the level that could not be sent and the levels that would work, and the
+  # browser cannot reconstruct that from the code alone. It travels as
+  # `message` so `describeEditError` can render it verbatim.
+  def from_reason({:invalid_effort, message}) when is_binary(message) do
+    %{"reason" => "invalid_effort", "message" => message}
+  end
+
   def from_reason(reason) when is_binary(reason), do: %{"reason" => reason}
   def from_reason(reason) when is_atom(reason), do: %{"reason" => Atom.to_string(reason)}
 

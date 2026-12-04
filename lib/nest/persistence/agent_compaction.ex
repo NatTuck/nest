@@ -240,8 +240,14 @@ defmodule Nest.Persistence.AgentCompaction do
     with {:ok, dotconfig} <- DotConfig.load(),
          %DotConfig.Provider{} = provider <-
            DotConfig.get_provider(dotconfig, provider_name),
-         {:ok, client_config} <- ChatModel.build_client_config(provider, model_name) do
-      {:ok, %{client_config | thinking_effort: AgentConfig.resolve_thinking_effort(model)}}
+         {:ok, client_config} <- ChatModel.build_client_config(provider, model_name),
+         effort = AgentConfig.resolve_thinking_effort(model),
+         # The summarizer is a model call like any other, so a level its protocol
+         # cannot express is refused here too. Without this the summarizer would
+         # run at a different effort than the one configured, silently — the same
+         # defect the agent path refuses.
+         :ok <- AgentConfig.check_effort_protocol(client_config, effort) do
+      {:ok, %{client_config | thinking_effort: effort}}
     else
       nil -> {:error, {:provider_not_in_dotconfig, provider_name}}
       {:error, reason} -> {:error, reason}

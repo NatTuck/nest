@@ -10,8 +10,8 @@ defmodule Nest.Models.ThinkingEffort do
       that the configured models support these; they are offered for every
       model so the picker is never empty.
     * **advertised** — levels read from the provider's `/models` body
-      (`Nest.LLM.Discover.extract_thinking_levels_from_model/1`) or from a probe
-      (`Nest.LLM.ThinkingProbe`). These are *additions*: a model that publishes
+      (`Nest.LLM.Discover.extract_thinking_levels_from_model/1`). These are
+      *additions*: a model that publishes
       `["low", "high", "max"]` gets those on top of the baseline, so a level the
       metadata forgot to mention is still selectable.
     * **free text** — the UI always offers a text field, and
@@ -25,11 +25,16 @@ defmodule Nest.Models.ThinkingEffort do
   same reasoning as `Nest.Models.MultiModal`'s three-valued vocabulary, applied
   to a set that can only grow.
 
+  Nothing here probes. Metadata is a claim and silence is not a negative, so a
+  provider that publishes nothing simply gets the baseline; an HTTP probe would
+  buy a more precise suggestion at the cost of a request per model, and the
+  union makes its answer unnecessary for correctness.
+
   ## Numbers
 
   A numeric level is an integer, not a string, and goes on the wire as a JSON
   number — measured against V4.1-Flash, which accepts `50` and rejects `"50"`.
-  `Nest.DotConfig.thinking_effort/0` is therefore `integer() | String.t()`.
+  `t:Nest.DotConfig.thinking_effort/0` is therefore `integer() | String.t()`.
   The level lists here are strings, because that is what metadata publishes;
   numeric levels are entered as free text and parsed by
   `Nest.DotConfig.parse_thinking_effort/1`.
@@ -51,27 +56,13 @@ defmodule Nest.Models.ThinkingEffort do
   """
   @spec effective(map(), map()) :: [String.t()]
   def effective(model, auto) do
-    advertised =
-      case Map.get(auto, {model.provider_name, model.name}) do
-        %{thinking_levels: levels} when is_list(levels) -> levels
-        _unknown -> []
-      end
-
-    (DotConfig.thinking_levels() ++ advertised)
+    (DotConfig.thinking_levels() ++ advertised(Map.get(auto, {model.provider_name, model.name})))
     |> Enum.filter(&is_binary/1)
     |> Enum.uniq()
   end
 
-  @doc """
-  The levels a provider's `/models` body advertised for one model, or `[]`.
-
-  A thin read over the discovered entry so callers that already hold the scan's
-  accumulator do not have to know its shape.
-  """
-  @spec advertised(map() | nil) :: [String.t()]
-  def advertised(nil), do: []
-
-  def advertised(%{thinking_levels: levels}) when is_list(levels), do: levels
-
-  def advertised(_entry), do: []
+  # The levels one discovered entry advertised, or `[]`. A field that is not a
+  # list is unreadable rather than a negative, so it contributes nothing.
+  defp advertised(%{thinking_levels: levels}) when is_list(levels), do: levels
+  defp advertised(_entry), do: []
 end

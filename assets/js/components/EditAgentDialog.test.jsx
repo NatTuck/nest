@@ -180,9 +180,13 @@ describe("EditAgentDialog", () => {
     expect(input.value).toBe("adaptive");
   });
 
-  it("sends a numeric level as the number it spells", () => {
-    // The server normalises a digit-only string to an integer so it reaches the
-    // wire as a JSON number — the only form V4.1-Flash accepts.
+  it("passes a numeric level through as typed, for the server to normalise", () => {
+    // The dialog sends what was typed; `Nest.DotConfig.ThinkingEffort.parse/1`
+    // is what turns a digit-only string into the integer, and the number-ness on
+    // the wire is pinned by `dot_config_thinking_test.exs` and
+    // `providers_serialize_test.exs`. Asserting the string here is therefore the
+    // honest claim: this test would pass with server-side normalisation deleted,
+    // so it must not pretend to prove it.
     const { onSave } = setup();
     fireEvent.change(screen.getByLabelText("Thinking Level"), {
       target: { value: "50" },

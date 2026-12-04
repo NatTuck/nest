@@ -22,7 +22,9 @@ defmodule Nest.DotConfig.ThinkingEffort do
       through unchanged and sent as a JSON string.
 
   A string that is entirely digits is a number the user typed as text, so it
-  becomes an integer: `"50"` and `50` must not mean different things.
+  becomes an integer: `"50"` and `50` must not mean different things. Text is
+  trimmed of surrounding whitespace before it is classified or stored, so a
+  pasted `" low "` is the level `"low"`.
 
   This is deliberately **not** a closed vocabulary and does **not** validate
   against any model's supported set. Which levels a given model accepts is a
@@ -39,14 +41,18 @@ defmodule Nest.DotConfig.ThinkingEffort do
 
   @default "low"
 
-  # A free-text level is stored and re-sent, so it needs *a* bound; 64 bytes is
-  # far more than any level name and small enough that a pasted document cannot
-  # become a "level".
+  # A level is stored and re-sent, so it needs *a* bound; 64 bytes is far more
+  # than any level name and small enough that a pasted document cannot become
+  # one. It applies to every string, not only free text — see `parse_text/1`.
   @max_free_text_bytes 64
 
   @typedoc """
-  A reasoning-effort setting: `nil` for "not stated", an integer for a numeric
+  A reasoning-effort setting that has been *stated*: an integer for a numeric
   level, or a string for a named level or free text.
+
+  "Not stated" is `nil`, which `parse/1` returns and which is deliberately not a
+  member of this type — a stated level is a value, and `nil` is the absence of
+  one. Callers that accept both spell it `t:t/0 | nil`.
   """
   @type t :: integer() | String.t()
 
@@ -91,10 +97,20 @@ defmodule Nest.DotConfig.ThinkingEffort do
 
   defp parse_text(trimmed) do
     cond do
-      trimmed in @levels -> trimmed
-      numeric?(trimmed) -> String.to_integer(trimmed)
-      byte_size(trimmed) > @max_free_text_bytes -> too_long!(trimmed)
-      true -> trimmed
+      trimmed in @levels ->
+        trimmed
+
+      # Checked before the numeric conversion: an all-digit string converts to
+      # an arbitrary-precision integer, so a pasted 5000-digit "level" would
+      # otherwise sail past the free-text bound and become a huge JSON number.
+      byte_size(trimmed) > @max_free_text_bytes ->
+        too_long!(trimmed)
+
+      numeric?(trimmed) ->
+        String.to_integer(trimmed)
+
+      true ->
+        trimmed
     end
   end
 

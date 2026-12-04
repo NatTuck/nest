@@ -157,8 +157,8 @@ defmodule Nest.Agents.Agent.ConfigTest do
 
       assert Agent.Config.configured_context_limit("a", "shared") == 1_000
       assert Agent.Config.configured_context_limit("b", "shared") == 2_000
-      assert Agent.Config.configured_thinking_effort("a", "shared") == :low
-      assert Agent.Config.configured_thinking_effort("b", "shared") == :high
+      assert Agent.Config.configured_thinking_effort("a", "shared") == "low"
+      assert Agent.Config.configured_thinking_effort("b", "shared") == "high"
 
       # A provider that does not define the model is `nil`, never the other
       # provider's value, and half an identity answers nothing.
@@ -206,15 +206,37 @@ defmodule Nest.Agents.Agent.ConfigTest do
       Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
       Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
 
-      assert {:error, %ArgumentError{message: msg}} =
+      assert {:error, {:invalid_effort, msg}} =
                Agent.Config.create_client_config(%{
                  name: "claude-ish",
                  provider: "anthropic-provider",
                  thinking_level: 50
                })
 
-      assert msg =~ "numeric"
-      assert msg =~ "budget_tokens"
+      # The message names the offending level and the levels that *would* work,
+      # so the operator can act on it instead of guessing.
+      assert msg =~ "50"
+      assert msg =~ "token budget"
+      assert msg =~ ~s("low")
+
+      # A free-text level is equally inexpressible here, and refused the same
+      # way rather than dropped from the request silently.
+      assert {:error, {:invalid_effort, _msg}} =
+               Agent.Config.create_client_config(%{
+                 name: "claude-ish",
+                 provider: "anthropic-provider",
+                 thinking_level: "adaptive"
+               })
+
+      # A named level the protocol knows is accepted.
+      assert {:ok, client_config} =
+               Agent.Config.create_client_config(%{
+                 name: "claude-ish",
+                 provider: "anthropic-provider",
+                 thinking_level: "high"
+               })
+
+      assert client_config.thinking_effort == "high"
     end
 
     test "create_client_config/1 accepts a numeric effort on an OpenAI-compatible provider" do
@@ -276,13 +298,13 @@ defmodule Nest.Agents.Agent.ConfigTest do
            name: "shared",
            provider_name: "a",
            context_limit: 1_000,
-           thinking_effort: :low
+           thinking_effort: "low"
          },
          {"b", "shared"} => %Nest.DotConfig.Model{
            name: "shared",
            provider_name: "b",
            context_limit: 2_000,
-           thinking_effort: :high
+           thinking_effort: "high"
          }
        }
      }}
