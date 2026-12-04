@@ -10,6 +10,7 @@ defmodule Nest.DotConfig do
   alias Nest.DotConfig.ModelIndex
   alias Nest.DotConfig.ModelValidation
   alias Nest.DotConfig.Provider
+  alias Nest.DotConfig.ThinkingEffort
   alias Nest.ParseCache
 
   require Logger
@@ -49,19 +50,16 @@ defmodule Nest.DotConfig do
   # top-level `max-async-message-tokens` key in config.toml.
   @default_max_async_message_tokens 8_000
 
-  # Supported thinking levels (reasoning effort) a model can be
-  # configured with. `:off` disables thinking; the rest are ascending
-  # effort levels. `:xhigh` is Anthropic-only (OpenAI-compatible
-  # servers map it to `high`). The global default is `:medium`.
-  @thinking_efforts [:off, :low, :medium, :high, :xhigh]
-  @thinking_effort_strings %{
-    "off" => :off,
-    "low" => :low,
-    "medium" => :medium,
-    "high" => :high,
-    "xhigh" => :xhigh
-  }
-  @default_thinking_effort :medium
+  @typedoc """
+  A reasoning-effort setting.
+
+  `nil` means "not stated". An integer is a numeric level and is sent to the
+  provider as a JSON **number**; a string is a named level or free text and is
+  sent as a JSON string. The two are genuinely different on the wire — measured
+  against V4.1-Flash, which rejects `"50"` but accepts `50`. See
+  `Nest.DotConfig.ThinkingEffort`.
+  """
+  @type thinking_effort :: Nest.DotConfig.ThinkingEffort.t()
 
   @doc """
   Returns the XDG config directory path
@@ -359,33 +357,25 @@ defmodule Nest.DotConfig do
   def default_thinking_effort(config), do: Map.get(config, :default_thinking_effort)
 
   @doc """
-  Returns the hardcoded fallback thinking level (`:medium`).
+  Returns the hardcoded fallback thinking level (`"low"`).
   """
-  def default_thinking_effort, do: @default_thinking_effort
+  def default_thinking_effort, do: ThinkingEffort.default()
 
   @doc """
-  Normalize a thinking-effort config value (string or atom) to the
-  canonical atom. Returns `nil` for `nil`. Raises on unknown values so
-  a config typo surfaces at load, not on the first LLM call.
+  Normalize a reasoning-effort config value to what goes on the wire.
+
+  See `Nest.DotConfig.ThinkingEffort.parse/1` — the rules live there so this
+  module stays under its file-length cap.
   """
-  @spec parse_thinking_effort(term()) :: atom() | nil
-  def parse_thinking_effort(nil), do: nil
-  def parse_thinking_effort(value) when value in @thinking_efforts, do: value
-
-  def parse_thinking_effort(value) when is_binary(value),
-    do: Map.get(@thinking_effort_strings, value) || invalid_thinking_effort!(value)
-
-  def parse_thinking_effort(value), do: invalid_thinking_effort!(value)
-
-  defp invalid_thinking_effort!(value) do
-    raise "Invalid thinking-effort #{inspect(value)}: must be one of " <>
-            Enum.map_join(@thinking_efforts, "/", &to_string/1)
-  end
+  @spec parse_thinking_effort(term()) :: thinking_effort() | nil
+  defdelegate parse_thinking_effort(value), to: ThinkingEffort, as: :parse
 
   @doc """
-  All supported thinking levels, in ascending effort order.
+  The reasoning-effort levels this system knows by name, in ascending effort
+  order. Not the set a given model accepts — see `Nest.Models.ThinkingEffort`.
   """
-  def thinking_efforts, do: @thinking_efforts
+  @spec thinking_levels() :: [String.t()]
+  defdelegate thinking_levels, to: ThinkingEffort, as: :levels
 
   @doc """
   Resolve API key value (handles env var substitution)

@@ -72,6 +72,36 @@ describe("describeEditError", () => {
     );
   });
 
+  it("renders the server's own wording for a reasoning level it cannot send", () => {
+    // The server names the offending level and the levels that would work; the
+    // browser must show that rather than a generic "invalid effort", because it
+    // cannot reconstruct the specifics from the code.
+    const message =
+      'Reasoning effort 50 cannot be sent to an Anthropic-protocol model: that protocol\'s knob is a token budget, so it accepts "low", "high" or "none".';
+
+    expect(describeEditError({ reason: "invalid_effort", message })).toBe(
+      message,
+    );
+
+    // A payload that carries no message still says something useful rather than
+    // rendering nothing — the code alone is still a real refusal.
+    expect(describeEditError({ reason: "invalid_effort" })).toMatch(
+      /reasoning level/i,
+    );
+  });
+
+  it("carries a server-worded refusal on the create path too", () => {
+    // The same refusal can reach a create (a root agent's model), and the two
+    // describe functions share one helper so neither can forget it and fall back
+    // to a bare code.
+    const message =
+      'Reasoning effort 50 cannot be sent to an Anthropic-protocol model: that protocol\'s knob is a token budget, so it accepts "minimal", "low", "medium", "high", "xhigh", "max", "off" or "none".';
+
+    expect(describeCreateError({ reason: "invalid_effort", message })).toBe(
+      message,
+    );
+  });
+
   it("names the non-regular config file, with or without the path", () => {
     // The edit path needs `err.path` too: the server refuses the workspace and
     // says which file, so the message must not drop it.

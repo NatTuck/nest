@@ -30,7 +30,7 @@ defmodule Nest.LLM.RunRequest do
           temperature: float() | nil,
           max_tokens: integer() | nil,
           top_p: float() | nil,
-          thinking_effort: atom() | nil,
+          thinking_effort: Nest.DotConfig.thinking_effort() | nil,
           stream: boolean(),
           metadata: map() | nil
         }

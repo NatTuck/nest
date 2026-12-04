@@ -200,6 +200,13 @@ defmodule Nest.Agents.Agent.ModelHandler do
     old_facts = facts(state.client_config, state.llm_metrics.context_limit)
 
     case Config.create_client_config(new_model) do
+      # A level the protocol cannot express is its own refusal, not a bad model:
+      # telling the operator to pick another *model* would send them looking in
+      # the wrong place. It travels with its message so the browser can say what
+      # actually went wrong.
+      {:error, {:invalid_effort, _message} = reason} ->
+        {:reply, {:error, reason}, state}
+
       {:error, reason} ->
         {:reply, {:error, {:invalid_model, reason}}, state}
 

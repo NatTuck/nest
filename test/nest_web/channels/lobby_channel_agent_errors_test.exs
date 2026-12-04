@@ -123,6 +123,24 @@ defmodule NestWeb.LobbyChannel.AgentErrorsTest do
       end
     end
 
+    test "carry a server-worded refusal through every path, message intact" do
+      # The reasoning-effort refusal names the level that could not be sent and
+      # the levels that would work, so the code alone is not actionable. Every
+      # payload builder has to pass the message on — and *above* the generic
+      # `tagged` arm, which would otherwise log it as an unmapped detail and
+      # answer a bare code. Testing the builders in isolation is what let the
+      # edit path drop it while the other two kept it, so this pins all three
+      # together.
+      message = "Reasoning effort 50 cannot be sent to an Anthropic-protocol model"
+      reason = {:invalid_effort, message}
+
+      expected = {:error, %{"reason" => "invalid_effort", "message" => message}}
+
+      assert AgentErrors.change_model_payload("a", reason) == expected
+      assert AgentErrors.edit_payload("a", reason) == expected
+      assert AgentErrors.create_payload(reason) == expected
+    end
+
     test "log, and stay generic, for a reason neither path can show" do
       log =
         capture_log(fn ->

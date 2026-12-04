@@ -94,7 +94,7 @@ describe("SpawnAgentDialog", () => {
 
     // The thinking level is sent to the model on every spawn, and the form has
     // no control for it — so it is named on screen rather than implied.
-    expect(screen.getByText(/Thinking level: medium/)).toBeInTheDocument();
+    expect(screen.getByText(/Thinking level: low/)).toBeInTheDocument();
   });
 
   it("offers both providers' copies of a model name, and sends the chosen one", () => {
@@ -124,7 +124,7 @@ describe("SpawnAgentDialog", () => {
         model: {
           name: "qwen3.5-plus",
           provider: "mirror",
-          thinking_level: "medium",
+          thinking_level: "low",
         },
       }),
       expect.any(Function),
@@ -163,7 +163,7 @@ describe("SpawnAgentDialog", () => {
         model: {
           name: "qwen3.5-plus",
           provider: "model-studio",
-          thinking_level: "medium",
+          thinking_level: "low",
         },
       },
       expect.any(Function),
@@ -197,7 +197,7 @@ describe("SpawnAgentDialog", () => {
           provider: "model-studio",
           // The form has no thinking control, so this is the application's
           // default (the level the new-space form starts at).
-          thinking_level: "medium",
+          thinking_level: "low",
         },
       },
       expect.any(Function),

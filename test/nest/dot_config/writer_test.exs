@@ -53,7 +53,7 @@ defmodule Nest.DotConfig.WriterTest do
           first_byte_timeout_seconds: 120,
           stream_idle_timeout_seconds: 45,
           default_context_limit: 200_000,
-          default_thinking_effort: :high,
+          default_thinking_effort: "high",
           probe_base_url: "https://probe.example/v1",
           auto_probe: false,
           probe_multimodal: true,
@@ -63,7 +63,7 @@ defmodule Nest.DotConfig.WriterTest do
               provider_name: "acme",
               context_limit: 128_000,
               multi_modal: %{"image" => true},
-              thinking_effort: :off
+              thinking_effort: "off"
             }
           ]
         }
@@ -81,7 +81,7 @@ defmodule Nest.DotConfig.WriterTest do
       assert provider.first_byte_timeout_seconds == 120
       assert provider.stream_idle_timeout_seconds == 45
       assert provider.default_context_limit == 200_000
-      assert provider.default_thinking_effort == :high
+      assert provider.default_thinking_effort == "high"
       assert provider.probe_base_url == "https://probe.example/v1"
       assert provider.auto_probe == false
       assert provider.probe_multimodal == true
@@ -90,7 +90,7 @@ defmodule Nest.DotConfig.WriterTest do
       assert model.name == "acme-1"
       assert model.context_limit == 128_000
       assert model.multi_modal == %{"image" => true}
-      assert model.thinking_effort == :off
+      assert model.thinking_effort == "off"
     end
 
     test "omits nil fields so the file stays minimal" do

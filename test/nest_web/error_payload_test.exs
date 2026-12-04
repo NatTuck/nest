@@ -25,6 +25,19 @@ defmodule NestWeb.ErrorPayloadTest do
            } = ErrorPayload.from_reason({:config_file_not_regular, "/ws/AGENTS.md", :hardlink})
   end
 
+  test "carries a refusal's own explanation, because the code alone is not actionable" do
+    # The reasoning-effort refusal names the level that could not be sent and the
+    # levels that would work. The browser cannot reconstruct that from
+    # "invalid_effort", so the message travels beside the code rather than being
+    # logged and dropped like a generic tagged reason's detail.
+    message = "Reasoning effort 50 cannot be sent to an Anthropic-protocol model"
+
+    assert ErrorPayload.from_reason({:invalid_effort, message}) == %{
+             "reason" => "invalid_effort",
+             "message" => message
+           }
+  end
+
   test "passes a wire code through and stringifies a bare reason" do
     # A caller that already has the code keeps its spelling — `:not_found` is
     # `"agent_not_found"` on the agent channel, and a binary is that spelling.

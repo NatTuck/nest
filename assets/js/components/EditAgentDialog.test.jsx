@@ -68,8 +68,10 @@ describe("EditAgentDialog", () => {
 
     // The pair is the identity: the provider must be the chosen one, not the
     // agent's current one.
+    // Changing the model resets the thinking level to the documented default,
+    // so the stale choice is not carried onto the new model.
     expect(onSave).toHaveBeenCalledWith({
-      model: { name: "gpt-4o", provider: "backup", thinking_level: "medium" },
+      model: { name: "gpt-4o", provider: "backup", thinking_level: "low" },
     });
   });
 
@@ -143,24 +145,56 @@ describe("EditAgentDialog", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(/select a model/i);
   });
 
-  it("resets the thinking level when the model changes", () => {
+  it("resets the thinking level to the documented default when the model changes", () => {
+    // A stale choice must not be carried across a model change, and the value
+    // it resets to is the server's default (`"low"`), not a hardcoded "medium"
+    // — `dot_config_js_defaults_test` pins the two together.
     setup();
     fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "anthropic-provider/claude-3-opus" },
     });
-    expect(screen.getByLabelText("Thinking Level").value).toBe("medium");
+    expect(screen.getByLabelText("Thinking Level").value).toBe("low");
   });
 
-  it("falls back to the default thinking levels when the model has none", () => {
+  it("offers the model's levels as suggestions, and accepts a level it does not list", () => {
     setup();
     fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "anthropic-provider/claude-3-opus" },
     });
-    // "claude-3-opus" has no thinking_levels → DEFAULT_THINKING_LEVELS
-    expect(screen.getByLabelText("Thinking Level").value).toBe("medium");
-    expect(screen.getAllByRole("option").some((o) => o.value === "xhigh")).toBe(
-      true,
-    );
+
+    // The control is a free-text input backed by a <datalist>, not a <select>:
+    // a provider may accept a level the system has never been taught, and a
+    // model may accept a number, so neither can be expressed by a closed list.
+    const input = screen.getByLabelText("Thinking Level");
+    const suggestions = [
+      ...document.querySelectorAll(
+        `#${CSS.escape(input.getAttribute("list"))} option`,
+      ),
+    ].map((o) => o.value);
+
+    expect(suggestions.length).toBeGreaterThan(0);
+    expect(suggestions).toContain("xhigh");
+
+    // Typed free text is carried through verbatim rather than rejected.
+    fireEvent.change(input, { target: { value: "adaptive" } });
+    expect(input.value).toBe("adaptive");
+  });
+
+  it("passes a numeric level through as typed, for the server to normalise", () => {
+    // The dialog sends what was typed; `Nest.DotConfig.ThinkingEffort.parse/1`
+    // is what turns a digit-only string into the integer, and the number-ness on
+    // the wire is pinned by `dot_config_thinking_test.exs` and
+    // `providers_serialize_test.exs`. Asserting the string here is therefore the
+    // honest claim: this test would pass with server-side normalisation deleted,
+    // so it must not pretend to prove it.
+    const { onSave } = setup();
+    fireEvent.change(screen.getByLabelText("Thinking Level"), {
+      target: { value: "50" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(onSave).toHaveBeenCalledWith({
+      model: { name: "gpt-4o", provider: "openai", thinking_level: "50" },
+    });
   });
 
   it("renders nothing when closed", () => {

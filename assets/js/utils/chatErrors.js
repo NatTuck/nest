@@ -55,6 +55,21 @@ export function describeConfigFileError(err) {
 }
 
 /**
+ * A refusal that carries its own wording. The server puts `message` on the wire
+ * for these because the code alone is not actionable — the reasoning-effort
+ * refusal names the level that could not be sent and the levels that would
+ * work, which the browser cannot reconstruct. Shared by every describe function
+ * so one of them cannot silently forget it and fall back to a bare code.
+ *
+ * Returns `null` when this is not such a refusal.
+ */
+function describeServerWordedError(err) {
+  if (err?.reason !== "invalid_effort") return null;
+
+  return err?.message || "That reasoning level can't be sent to this model.";
+}
+
+/**
  * Map an `edit_agent` error reply to a user-friendly message. The reply is
  * `{reason: <code>, path?: <path>, type?: <type>}` — the whole payload, not a
  * bare reason string, because some reasons need the `path` (and the config-file
@@ -66,6 +81,9 @@ export function describeEditError(err) {
 
   const configFile = describeConfigFileError(err);
   if (configFile) return configFile;
+
+  const serverWorded = describeServerWordedError(err);
+  if (serverWorded) return serverWorded;
 
   const workspace = describeWorkspaceError(reason);
   if (workspace) return workspace;
@@ -141,6 +159,9 @@ export function describeCreateError(err) {
 
   const configFile = describeConfigFileError(err);
   if (configFile) return configFile;
+
+  const serverWorded = describeServerWordedError(err);
+  if (serverWorded) return serverWorded;
 
   const workspace = describeWorkspaceError(reason);
   if (workspace) return workspace;

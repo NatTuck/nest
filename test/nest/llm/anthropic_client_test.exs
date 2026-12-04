@@ -167,15 +167,15 @@ defmodule Nest.LLM.AnthropicClientTest do
             {nil, nil, :absent, [text_block, tool_use_block]},
             # Thinking on with a signed block: it is replayed, signature and
             # all, between the text and the tool_use.
-            {:medium, signed, %{"type" => "enabled", "budget_tokens" => 8_000},
+            {"medium", signed, %{"type" => "enabled", "budget_tokens" => 8_000},
              [text_block, thinking_block, tool_use_block]},
             # Thinking on, but the stored block has no signature: unsigned
             # reasoning cannot be replayed, so it is dropped from the content
             # while the request still enables thinking.
-            {:high, %Part.Thinking{thinking: "just thinking", signature: nil},
+            {"high", %Part.Thinking{thinking: "just thinking", signature: nil},
              %{"type" => "enabled", "budget_tokens" => 16_000}, [text_block, tool_use_block]},
             # Thinking off: even a signed historical block is dropped.
-            {:off, signed, :absent, [text_block, tool_use_block]},
+            {"off", signed, :absent, [text_block, tool_use_block]},
             {nil, signed, :absent, [text_block, tool_use_block]}
           ] do
         parts =
@@ -270,17 +270,27 @@ defmodule Nest.LLM.AnthropicClientTest do
 
     test "derives the thinking budget from the effort level and the output allowance" do
       # The budget heuristic per level, against the default 32k allowance.
-      # `:xhigh` asks for 32k, but the budget never exceeds half the allowance.
-      # `high` is 16k, but half of an explicit 12k max_tokens is 6k. Half of
+      # `"xhigh"` asks for 32k, but the budget never exceeds half the allowance.
+      # `"high"` is 16k, but half of an explicit 12k max_tokens is 6k. Half of
       # 1.5k falls below Anthropic's 1k minimum, so thinking is omitted — while
-      # the requested max_tokens still flows through. `:off` and `nil` disable
-      # thinking by omitting the param entirely.
+      # the requested max_tokens still flows through. `"off"`, `"none"` and
+      # `nil` disable thinking by omitting the param entirely.
       for {effort, max_tokens, expected_max_tokens, expected_thinking} <- [
-            {:high, nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
-            {:xhigh, nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
-            {:high, 12_000, 12_000, %{"type" => "enabled", "budget_tokens" => 6_000}},
-            {:medium, 1_500, 1_500, :absent},
-            {:off, nil, 32_000, :absent},
+            {"minimal", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 2_000}},
+            {"medium", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 8_000}},
+            {"high", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            # `xhigh` asks for 32k and `max` for 64k, but the budget never
+            # exceeds half the allowance — so at the default 32k allowance both
+            # resolve to 16k, the same as `high`. A higher level needs a bigger
+            # `max_tokens` to mean anything, which is why this cap is stated
+            # rather than left to be discovered.
+            {"xhigh", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            {"max", nil, 32_000, %{"type" => "enabled", "budget_tokens" => 16_000}},
+            {"max", 256_000, 256_000, %{"type" => "enabled", "budget_tokens" => 64_000}},
+            {"high", 12_000, 12_000, %{"type" => "enabled", "budget_tokens" => 6_000}},
+            {"medium", 1_500, 1_500, :absent},
+            {"none", nil, 32_000, :absent},
+            {"off", nil, 32_000, :absent},
             {nil, nil, 32_000, :absent}
           ] do
         payload =
@@ -333,6 +343,27 @@ defmodule Nest.LLM.AnthropicClientTest do
         assert AnthropicClient.normalize_endpoint(base_url, "/v1/messages") ==
                  "https://api.anthropic.com/v1/messages"
       end
+    end
+  end
+
+  describe "thinking_levels/0" do
+    test "lists the expressible levels in ascending effort order" do
+      # The order is user-facing: this list is interpolated into the refusal a
+      # user reads when their level cannot be sent. It therefore has to be effort
+      # order, not the alphabetical order `Map.keys/1` would give — and because
+      # `Enum.sort(Map.keys(...))` is *also* alphabetical, the order has to come
+      # from the table rather than be derived from it. That is what this pins.
+      levels = AnthropicClient.thinking_levels()
+
+      assert levels == ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+      # Every expressible level is one the baseline vocabulary already knows, so
+      # the refusal can never name a level the picker would not offer.
+      assert levels -- Nest.DotConfig.thinking_levels() == []
+
+      # And each is ordered as a prefix-compatible suffix of the baseline, so the
+      # two lists read as the same scale.
+      assert Enum.take(Nest.DotConfig.thinking_levels(), -length(levels)) == levels
     end
   end
 end

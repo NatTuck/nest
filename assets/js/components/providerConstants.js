@@ -4,7 +4,24 @@
 
 import { nanoid } from "nanoid";
 
-export const THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh"];
+/**
+ * The reasoning-effort vocabulary the provider editor offers, mirroring
+ * `Nest.DotConfig.thinking_levels/0`. It is a set of *suggestions*: the editor's
+ * control is a free-text input backed by a `<datalist>`, so a provider-specific
+ * level (or a number, for a model that takes a numeric range) can still be
+ * typed and saved. `test/nest/dot_config_js_defaults_test.exs` pins this list
+ * to the server's so the two cannot drift.
+ */
+export const THINKING_LEVELS = [
+  "off",
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+];
 export const PROTOCOLS = ["openai", "anthropic"];
 
 /**

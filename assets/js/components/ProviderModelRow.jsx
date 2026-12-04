@@ -4,6 +4,7 @@
  */
 
 import { THINKING_LEVELS } from "./providerConstants";
+import { ThinkingEffortInput } from "./ThinkingEffortInput";
 
 export function ProviderModelRow({ model, onChange, onRemove }) {
   const set = (field, value) => onChange({ ...model, [field]: value });
@@ -33,19 +34,13 @@ export function ProviderModelRow({ model, onChange, onRemove }) {
         aria-label="Model context limit"
         className="w-28 px-2 py-1 text-sm border border-gray-300 rounded-md outline-none focus:ring-2 focus:ring-blue-500"
       />
-      <select
-        value={model.thinking_effort ?? ""}
-        onChange={(e) => set("thinking_effort", e.target.value || null)}
-        aria-label="Model thinking effort"
-        className="px-2 py-1 text-sm border border-gray-300 rounded-md outline-none focus:ring-2 focus:ring-blue-500"
-      >
-        <option value="">default</option>
-        {THINKING_LEVELS.map((l) => (
-          <option key={l} value={l}>
-            {l}
-          </option>
-        ))}
-      </select>
+      <ThinkingEffortInput
+        value={model.thinking_effort}
+        onChange={(level) => set("thinking_effort", level)}
+        options={THINKING_LEVELS}
+        label="Model thinking effort"
+        variant="row"
+      />
       <button
         type="button"
         onClick={onRemove}

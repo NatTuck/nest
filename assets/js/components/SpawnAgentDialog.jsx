@@ -28,11 +28,11 @@ import { useStore } from "../store";
 /**
  * The thinking level sent with a chosen model. The form has no thinking control
  * (#209 asks for three fields), so this is the application's default rather than
- * a choice — the same `"medium"` the new-space form starts at. It is named under
+ * a choice — the same `"low"` the new-space form starts at. It is named under
  * the model select because it is sent to the model on every spawn, and the UI
  * does not hide what it sends.
  */
-const DEFAULT_THINKING_LEVEL = "medium";
+const DEFAULT_THINKING_LEVEL = "low";
 
 /**
  * The reply's own words, for the refusals a spawn can actually receive.

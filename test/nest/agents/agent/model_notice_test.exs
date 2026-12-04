@@ -83,7 +83,7 @@ defmodule Nest.Agents.Agent.ModelNoticeTest do
 
       # The edit landed — only the notice is skipped, because the prompt says
       # nothing about thinking.
-      assert Agent.get_client_config(pid, 1_000).thinking_effort == :high
+      assert Agent.get_client_config(pid, 1_000).thinking_effort == "high"
       assert length(Agent.get_messages(pid)) == length(before)
     end
 

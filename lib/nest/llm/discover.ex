@@ -88,6 +88,65 @@ defmodule Nest.LLM.Discover do
   defp wrap_or_default(_), do: {:default, @default_limit}
 
   @doc """
+  The reasoning-effort levels a `/models` entry advertises, or `[]`.
+
+  Metadata is a *claim*, not the truth, and silence is not a negative: a body
+  that says nothing returns `[]`, and callers treat that as "nothing
+  advertised", never as "no support". `Nest.Models.ThinkingEffort` unions what
+  is found here onto the baseline list, so an omission costs nothing.
+
+  Three shapes are read, most explicit first:
+
+    * `"effort": {"supported_levels": [...], "default_level": "..."}`
+      (measured: DeepSeek's own `/v1/models`)
+    * `"reasoning": {"supported_efforts": [...], "default_effort": "..."}`
+      (measured: OpenRouter, 352 of 468 models)
+    * top-level `"thinking_levels": [...]`
+      (measured: the typhon/resin endpoint)
+
+  A `"supported_parameters"` list naming `"reasoning_effort"` is deliberately
+  **not** read. It says the knob exists, not which values it takes, so the only
+  honest answer from it is "nothing advertised" — which is what the catch-all
+  already returns.
+
+  Entries are kept as strings and only non-empty binaries survive, because that
+  is what goes into a level list. A numeric level is not readable from any
+  measured shape — V4.1-Flash accepts `1..100` and advertises only
+  `["low","high","max"]` — which is why free text is always offered.
+
+  A field that is present but malformed (a string where a list belongs, a list
+  of non-strings) contributes nothing rather than raising: a provider's typo
+  must not take down a scan.
+  """
+  @spec extract_thinking_levels_from_model(map() | nil) :: [String.t()]
+  def extract_thinking_levels_from_model(nil), do: []
+
+  def extract_thinking_levels_from_model(%{} = model) do
+    model
+    |> advertised_levels()
+    |> Enum.filter(&is_binary/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
+  def extract_thinking_levels_from_model(_), do: []
+
+  defp advertised_levels(%{"effort" => %{} = effort}), do: levels_in(effort, "supported_levels")
+
+  defp advertised_levels(%{"reasoning" => %{} = reasoning}),
+    do: levels_in(reasoning, "supported_efforts")
+
+  defp advertised_levels(%{"thinking_levels" => levels}) when is_list(levels), do: levels
+  defp advertised_levels(_model), do: []
+
+  defp levels_in(map, key) do
+    case Map.get(map, key) do
+      levels when is_list(levels) -> levels
+      _missing -> []
+    end
+  end
+
+  @doc """
   Return the extracted context-limit source + value for a
   single model map from a `/models` response, or `nil` when
   no recognized field is present.

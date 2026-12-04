@@ -59,6 +59,24 @@ defmodule Nest.LLM.RunnerTest do
                "Error: :something_else"
     end
 
+    test "renders a provider error reported inside a successful stream" do
+      # Measured: typhon:8002 rejects an unsupported reasoning_effort with HTTP
+      # 200 and a single `{"error": {...}}` frame, then `[DONE]`. The frame
+      # carries no status, so it used to reach the catch-all and print as an
+      # inspected map — visible but unreadable, and this is the exact path a
+      # rejected effort takes.
+      assert Runner.format_error(%{
+               "message" =>
+                 "request admission failed: reasoning_effort must be an integer in 1..100",
+               "type" => "server_error"
+             }) ==
+               "Error: request admission failed: reasoning_effort must be an integer in 1..100 (server_error)"
+
+      # A message with no type is still rendered, without a dangling suffix.
+      assert Runner.format_error(%{"message" => "upstream unavailable"}) ==
+               "Error: upstream unavailable"
+    end
+
     test "names which silence bound fired, and for how long" do
       # The provider has two bounds now, and they mean opposite things: a
       # first-byte timeout is a prefill that ran too long (raise the bound),
@@ -159,10 +177,10 @@ defmodule Nest.LLM.RunnerTest do
 
   describe "build_request/1" do
     test "threads the client_config thinking effort into the RunRequest" do
-      cc = %Nest.LLM.ClientConfig{model: "qwen3.5-plus", thinking_effort: :off}
+      cc = %Nest.LLM.ClientConfig{model: "qwen3.5-plus", thinking_effort: "off"}
       ctx = %{client_config: cc, messages: [], tools: [], tool_choice: :auto}
 
-      assert Runner.build_request(ctx).thinking_effort == :off
+      assert Runner.build_request(ctx).thinking_effort == "off"
     end
 
     test "spreads ctx.max_tokens into the RunRequest" do

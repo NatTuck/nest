@@ -517,7 +517,8 @@ defmodule Nest.ChatModel do
               name: name,
               source: source,
               limit: limit,
-              multi_modal: Discover.extract_multi_modal_from_model(entry)
+              multi_modal: Discover.extract_multi_modal_from_model(entry),
+              thinking_levels: Discover.extract_thinking_levels_from_model(entry)
             }
           ]
 

@@ -48,8 +48,9 @@ defmodule Nest.LLM.ClientConfig do
           first_byte_timeout: non_neg_integer() | nil,
           stream_idle_timeout: non_neg_integer() | nil,
           probe_base_url: String.t() | nil,
-          # Normalized thinking level (:off | :low | :medium | :high |
-          # :xhigh), resolved from the agent's model map + config.
-          thinking_effort: atom() | nil
+          # A reasoning-effort level: an integer for a numeric level (sent as a
+          # JSON number), or a string for a named level or free text. Resolved
+          # from the agent's model map + config.
+          thinking_effort: Nest.DotConfig.thinking_effort() | nil
         }
 end

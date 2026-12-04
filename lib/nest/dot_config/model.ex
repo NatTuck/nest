@@ -11,8 +11,13 @@ defmodule Nest.DotConfig.Model do
   `nil` means "not known here", which leaves the provider's
   `default_context_limit` and then the discovery cache to answer. `multi_modal`
   is a three-state claim (`true`/`false`/`nil` for "not stated"), and
-  `thinking_effort` is one of `Nest.DotConfig`'s thinking levels, or `nil` for
-  the global default.
+  `thinking_effort` is the configured reasoning-effort level (an integer or a
+  string — see `t:Nest.DotConfig.thinking_effort/0`), or `nil` for the default.
+
+  `thinking_levels` is the *discovered* set the provider's `/models` body
+  advertised for this model, or `[]` when it advertised none. It is additive
+  only: `Nest.Models.ThinkingEffort` unions it onto the baseline list rather
+  than letting it narrow anything, so an omission costs nothing.
   """
 
   defstruct [
@@ -20,6 +25,7 @@ defmodule Nest.DotConfig.Model do
     :provider_name,
     :context_limit,
     :multi_modal,
-    :thinking_effort
+    :thinking_effort,
+    thinking_levels: []
   ]
 end

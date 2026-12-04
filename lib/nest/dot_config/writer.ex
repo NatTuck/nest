@@ -278,7 +278,7 @@ defmodule Nest.DotConfig.Writer do
     |> maybe_put("first_byte_timeout", p.first_byte_timeout_seconds)
     |> maybe_put("stream_idle_timeout", p.stream_idle_timeout_seconds)
     |> maybe_put("default-context-limit", p.default_context_limit)
-    |> maybe_put("default-thinking-effort", effort_to_string(p.default_thinking_effort))
+    |> maybe_put("default-thinking-effort", p.default_thinking_effort)
     |> maybe_put("probe-base-url", p.probe_base_url)
     |> maybe_put("auto-probe", p.auto_probe)
     |> maybe_put("expose-models", p.expose_models)
@@ -289,11 +289,11 @@ defmodule Nest.DotConfig.Writer do
     %{"name" => m.name}
     |> maybe_put("context-limit", m.context_limit)
     |> maybe_put("multi-modal", m.multi_modal)
-    |> maybe_put("thinking-effort", effort_to_string(m.thinking_effort))
+    # A reasoning-effort level is written as it is: TOML has native integers and
+    # strings, and the value's *type* is what decides the JSON type on the wire,
+    # so an integer level must not be stringified on the way through.
+    |> maybe_put("thinking-effort", m.thinking_effort)
   end
-
-  defp effort_to_string(nil), do: nil
-  defp effort_to_string(effort), do: Atom.to_string(effort)
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

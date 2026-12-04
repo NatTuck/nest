@@ -4,22 +4,27 @@ defmodule Nest.Agents.Agent.Config do
   `Nest.Agents.Agent` to keep the GenServer module under
   the credo line limit.
 
-  Owns three concerns:
+  Owns:
 
-    * `create_client_config/1` — build a `ClientConfig` from
-      the user's model attribute.
-    * `configured_context_limit/2` — read the optional
-      `context-limit` value for a `{provider, model}` pair from DotConfig.
-    * `configured_max_tool_iterations/0` — read the optional
-      `max-tool-iterations` value from DotConfig.
+    * `create_client_config/1` — build a `ClientConfig` from the user's model
+      attribute, including the resolved reasoning-effort level.
+    * `resolve_thinking_effort/1` — the level the model map and config ask for,
+      before any protocol question.
+    * `check_effort_protocol/2` — whether that level can actually be sent over
+      the client config's protocol. Public because the compaction summarizer
+      builds its own client config and must apply the same rule.
+    * `configured_context_limit/2`, `configured_max_tool_iterations/0` and the
+      `configured_*_thinking_effort/1` readers — the optional per-model,
+      per-provider and global values from DotConfig.
 
-  All three are pure functions (or pure reads of DotConfig
-  on disk). None of them mutate Agent state.
+  All of them are pure functions (or pure reads of DotConfig on disk). None of
+  them mutate Agent state.
   """
 
   alias Nest.ChatModel
   alias Nest.DotConfig
   alias Nest.DotConfig.ModelIndex
+  alias Nest.LLM.AnthropicClient
   alias Nest.LLM.ClientConfig
 
   @doc """
@@ -32,28 +37,79 @@ defmodule Nest.Agents.Agent.Config do
   provider serving the same name stand in for this one.
   """
   @spec create_client_config(map()) ::
-          {:ok, ClientConfig.t()} | {:error, :no_model_name | Exception.t()}
+          {:ok, ClientConfig.t()}
+          | {:error, :no_model_name | Exception.t() | {:invalid_effort, String.t()}}
   def create_client_config(model) do
-    model_name = ChatModel.model_name(model)
-
-    if model_name do
-      # The *named* provider, not the resolved one: `new/1` applies the full
-      # rule itself (including refusing a name several providers serve), so
-      # resolving here would be the same answer computed twice.
-      case ChatModel.new(model: model_name, provider: ChatModel.model_provider(model)) do
-        {:ok, client_config} ->
-          {:ok, %{client_config | thinking_effort: resolve_thinking_effort(model)}}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    else
-      {:error, :no_model_name}
+    case ChatModel.model_name(model) do
+      nil -> {:error, :no_model_name}
+      model_name -> build_client_config(model_name, model)
     end
   end
 
+  defp build_client_config(model_name, model) do
+    # The *named* provider, not the resolved one: `new/1` applies the full rule
+    # itself (including refusing a name several providers serve), so resolving
+    # here would be the same answer computed twice.
+    with {:ok, client_config} <-
+           ChatModel.new(model: model_name, provider: ChatModel.model_provider(model)),
+         effort = resolve_thinking_effort(model),
+         :ok <- check_effort_protocol(client_config, effort) do
+      {:ok, %{client_config | thinking_effort: effort}}
+    end
+  end
+
+  # A level the protocol cannot express must be refused rather than dropped.
+  #
+  # The Anthropic wire knob is a token *budget* (`budget_tokens`), not a level,
+  # so it has no numeric effort and no room for a free-text one. Inventing a
+  # conversion is not available either: the middle of the measured 1..100 range
+  # is not established as monotonic, so "50 -> N tokens" would be a guess.
+  #
+  # The alternative — omitting the param — is worse than a refusal: the agent
+  # would run at a different effort than the one asked for, with nothing said.
+  # `AnthropicClient.thinking_levels/0` is the authority, so the refusal and the
+  # mapping cannot disagree.
+  #
+  # Only an explicitly chosen level can reach this: every configured default is
+  # a named level, and an unnamed level resolves to `"low"`.
   @doc """
-  Resolve the effective thinking level for an agent, from the
+  Whether `effort` can actually be sent over `client_config`'s protocol.
+
+  Public because it is a property of the *pair* (protocol, level) rather than of
+  the agent-creation path: the compaction summarizer builds its own client
+  config and must apply the same rule, or a summarizer model could be configured
+  with a level it silently never sends.
+
+  Returns `:ok`, or `{:error, {:invalid_effort, message}}`.
+  """
+  @spec check_effort_protocol(ClientConfig.t(), Nest.DotConfig.thinking_effort() | nil) ::
+          :ok | {:error, {:invalid_effort, String.t()}}
+  def check_effort_protocol(%ClientConfig{client: AnthropicClient}, effort)
+      when not is_nil(effort) do
+    expressible =
+      effort in ["off", "none"] or
+        (is_binary(effort) and effort in AnthropicClient.thinking_levels())
+
+    if expressible do
+      :ok
+    else
+      {:error, {:invalid_effort, unexpressible_message(effort)}}
+    end
+  end
+
+  def check_effort_protocol(_client_config, _effort), do: :ok
+
+  defp unexpressible_message(effort) do
+    levels = Enum.map_join(AnthropicClient.thinking_levels(), ", ", &inspect/1)
+
+    ~s(Reasoning effort #{inspect(effort)} cannot be sent to an Anthropic-protocol model: ) <>
+      ~s(that protocol's knob is a token budget, so it accepts #{levels}, "off" or "none". ) <>
+      ~s(Choose one of those, or a model on an OpenAI-compatible provider, ) <>
+      ~s(which takes named levels and numbers.)
+  end
+
+  @doc """
+  Resolve the effective reasoning-effort level for an agent, from the
   model map and config defaults. Precedence:
 
     1. The explicit per-agent `thinking_level` in the model map
@@ -61,13 +117,21 @@ defmodule Nest.Agents.Agent.Config do
     2. The per-model `thinking-effort` in config.toml.
     3. The provider's `default-thinking-effort`.
     4. The global `default-thinking-effort`.
-    5. The hardcoded fallback `:medium`.
+    5. The hardcoded fallback `"low"`.
 
-  Returns `nil` only when the model map explicitly carries
-  `thinking_level: nil` *and* no config default resolves (an edge
-  case; in practice the fallback makes this `:medium`).
+  The value is an integer or a string (see `t:Nest.DotConfig.thinking_effort/0`),
+  never an atom: a numeric level must reach the provider as a JSON number, and a
+  provider may accept a free-text level this system has never heard of.
+
+  This answers "what did the user and the config ask for". It deliberately does
+  **not** reconcile that against what the model accepts: the rule for reasoning
+  effort is additive, so a level is offered and sent, and the model's own error
+  reports a level it does not take. The one exception is a level the *protocol*
+  cannot express at all, which `check_effort_protocol/2` refuses — and every
+  path that builds a client config for a real call applies it, including the
+  compaction summarizer.
   """
-  @spec resolve_thinking_effort(map()) :: atom() | nil
+  @spec resolve_thinking_effort(map()) :: Nest.DotConfig.thinking_effort() | nil
   def resolve_thinking_effort(model) do
     explicit = model[:thinking_level] || model["thinking_level"]
 
@@ -114,7 +178,8 @@ defmodule Nest.Agents.Agent.Config do
   Addressed by `{provider, name}`, like every other model lookup: the same name
   on another provider is a different model with its own config.
   """
-  @spec configured_thinking_effort(String.t() | nil, String.t() | nil) :: atom() | nil
+  @spec configured_thinking_effort(String.t() | nil, String.t() | nil) ::
+          Nest.DotConfig.thinking_effort() | nil
   def configured_thinking_effort(nil, _model_name), do: nil
 
   def configured_thinking_effort(provider, model_name)
@@ -137,7 +202,8 @@ defmodule Nest.Agents.Agent.Config do
   Look up the provider-wide `default-thinking-effort` in DotConfig.
   Returns `nil` when absent.
   """
-  @spec configured_provider_default_thinking_effort(String.t() | nil) :: atom() | nil
+  @spec configured_provider_default_thinking_effort(String.t() | nil) ::
+          Nest.DotConfig.thinking_effort() | nil
   def configured_provider_default_thinking_effort(nil), do: nil
 
   def configured_provider_default_thinking_effort(provider_name) when is_binary(provider_name) do
@@ -157,7 +223,7 @@ defmodule Nest.Agents.Agent.Config do
   Look up the top-level `default-thinking-effort` in DotConfig.
   Returns `nil` when absent.
   """
-  @spec configured_global_default_thinking_effort() :: atom() | nil
+  @spec configured_global_default_thinking_effort() :: Nest.DotConfig.thinking_effort() | nil
   def configured_global_default_thinking_effort do
     case DotConfig.load() do
       {:ok, config} -> DotConfig.default_thinking_effort(config)

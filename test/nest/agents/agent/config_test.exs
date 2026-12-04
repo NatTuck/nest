@@ -54,7 +54,8 @@ defmodule Nest.Agents.Agent.ConfigTest do
     # DotConfig.load returns a config whose DotConfig.Model /
     # DotConfig.Provider structs carry per-model and per-provider
     # thinking defaults. The `thinking_effort` fields are already
-    # normalized atoms (parsing happens in DotConfig.parse_config).
+    # normalized by `DotConfig.parse_thinking_effort/1` — an integer for a
+    # numeric level, a string for a named one or free text.
     defp config_with(model_effort, provider_effort, global_effort) do
       model = %Nest.DotConfig.Model{
         name: "test-model",
@@ -76,53 +77,53 @@ defmodule Nest.Agents.Agent.ConfigTest do
     end
 
     test "an explicit model-map thinking_level beats config defaults" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(:off, :high, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with("off", "high", "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider",
                thinking_level: "xhigh"
-             }) == :xhigh
+             }) == "xhigh"
     end
 
     test "per-model thinking-effort beats provider and global defaults" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(:off, :high, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with("off", "high", "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :off
+               "off"
     end
 
     test "provider default beats the global default" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, :high, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, "high", "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :high
+               "high"
     end
 
     test "global default applies when neither model nor provider sets one" do
-      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, nil, :low) end)
+      Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, nil, "low") end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :low
+               "low"
     end
 
-    test "falls back to :medium when nothing is configured" do
+    test "falls back to the documented default when nothing is configured" do
       Mimic.stub(Nest.DotConfig, :load, fn -> config_with(nil, nil, nil) end)
 
       assert Agent.Config.resolve_thinking_effort(%{
                name: "test-model",
                provider: "test-provider"
              }) ==
-               :medium
+               "low"
     end
   end
 
@@ -156,8 +157,8 @@ defmodule Nest.Agents.Agent.ConfigTest do
 
       assert Agent.Config.configured_context_limit("a", "shared") == 1_000
       assert Agent.Config.configured_context_limit("b", "shared") == 2_000
-      assert Agent.Config.configured_thinking_effort("a", "shared") == :low
-      assert Agent.Config.configured_thinking_effort("b", "shared") == :high
+      assert Agent.Config.configured_thinking_effort("a", "shared") == "low"
+      assert Agent.Config.configured_thinking_effort("b", "shared") == "high"
 
       # A provider that does not define the model is `nil`, never the other
       # provider's value, and half an identity answers nothing.
@@ -179,6 +180,92 @@ defmodule Nest.Agents.Agent.ConfigTest do
 
       assert client_config.model == "qwen3.5-plus"
       assert client_config.provider == "model-studio"
+    end
+
+    test "create_client_config/1 refuses a numeric effort on the Anthropic protocol" do
+      # The Anthropic wire knob is `budget_tokens`, a token count — there is no
+      # numeric *level* to send. Refusing at selection time is the honest
+      # answer: dropping the level silently would leave the agent believing it
+      # had asked for something that never went out.
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("claude-ish", "anthropic-provider")] end)
+
+      # `ChatModel.new/1` reads through `DotConfig.load!/0`, whose internal call
+      # to `load/0` is local and so bypasses Mimic's proxy — both spellings are
+      # stubbed for that reason.
+      config = %{
+        providers: %{
+          "anthropic-provider" => %Nest.DotConfig.Provider{
+            name: "anthropic-provider",
+            base_url: "http://anthropic.example",
+            protocol: "anthropic"
+          }
+        },
+        models: %{}
+      }
+
+      Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
+      Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
+
+      assert {:error, {:invalid_effort, msg}} =
+               Agent.Config.create_client_config(%{
+                 name: "claude-ish",
+                 provider: "anthropic-provider",
+                 thinking_level: 50
+               })
+
+      # The message names the offending level and the levels that *would* work,
+      # so the operator can act on it instead of guessing.
+      assert msg =~ "50"
+      assert msg =~ "token budget"
+      assert msg =~ ~s("low")
+
+      # A free-text level is equally inexpressible here, and refused the same
+      # way rather than dropped from the request silently.
+      assert {:error, {:invalid_effort, _msg}} =
+               Agent.Config.create_client_config(%{
+                 name: "claude-ish",
+                 provider: "anthropic-provider",
+                 thinking_level: "adaptive"
+               })
+
+      # A named level the protocol knows is accepted.
+      assert {:ok, client_config} =
+               Agent.Config.create_client_config(%{
+                 name: "claude-ish",
+                 provider: "anthropic-provider",
+                 thinking_level: "high"
+               })
+
+      assert client_config.thinking_effort == "high"
+    end
+
+    test "create_client_config/1 accepts a numeric effort on an OpenAI-compatible provider" do
+      # The same number is legal where the wire has a numeric field — this is
+      # the measured V4.1-Flash case, where `50` is accepted as a JSON number.
+      Mimic.stub(Nest.Models, :list, fn -> [model_entry("ds-flash", "typhon")] end)
+
+      config = %{
+        providers: %{
+          "typhon" => %Nest.DotConfig.Provider{
+            name: "typhon",
+            base_url: "http://typhon.example/v1",
+            protocol: "openai"
+          }
+        },
+        models: %{}
+      }
+
+      Mimic.stub(Nest.DotConfig, :load, fn -> {:ok, config} end)
+      Mimic.stub(Nest.DotConfig, :load!, fn -> config end)
+
+      assert {:ok, client_config} =
+               Agent.Config.create_client_config(%{
+                 name: "ds-flash",
+                 provider: "typhon",
+                 thinking_level: 50
+               })
+
+      assert client_config.thinking_effort === 50
     end
 
     test "create_client_config/1 refuses a bare name several providers serve" do
@@ -211,13 +298,13 @@ defmodule Nest.Agents.Agent.ConfigTest do
            name: "shared",
            provider_name: "a",
            context_limit: 1_000,
-           thinking_effort: :low
+           thinking_effort: "low"
          },
          {"b", "shared"} => %Nest.DotConfig.Model{
            name: "shared",
            provider_name: "b",
            context_limit: 2_000,
-           thinking_effort: :high
+           thinking_effort: "high"
          }
        }
      }}

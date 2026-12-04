@@ -14,3 +14,8 @@ create = true
 path   = "~/.local/share/pnpm"
 mode   = "rw"
 create = true
+
+[[mount]]
+path   = "/run/user/1000"
+mode   = "rw"
+create = true

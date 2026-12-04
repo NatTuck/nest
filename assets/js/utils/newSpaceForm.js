@@ -3,15 +3,30 @@
  * keep the page component under the source-line cap.
  */
 
+import { THINKING_LEVELS } from "../components/providerConstants";
 import { findModel } from "./modelRef";
 
-export const DEFAULT_THINKING_LEVELS = [
-  "off",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-];
+/**
+ * The reasoning-effort levels to offer when a model's own list is unavailable.
+ *
+ * This is `providerConstants.js`'s `THINKING_LEVELS`, re-exported under the name
+ * the forms use, rather than a second copy: one list is pinned to the server's
+ * `Nest.DotConfig.thinking_levels/0` by
+ * `test/nest/dot_config_js_defaults_test.exs`, and a second unpinned copy would
+ * be free to drift from it while looking authoritative.
+ *
+ * The list is a *vocabulary*, not a constraint — the picker also accepts free
+ * text (a provider may invent a level) and numbers (V4.1-Flash takes 1..100), so
+ * a level missing from it is still selectable and still sent.
+ */
+export const DEFAULT_THINKING_LEVELS = THINKING_LEVELS;
+
+/**
+ * The reasoning-effort value a new agent starts with. The server's default is
+ * the same (`Nest.DotConfig.default_thinking_effort/0`), and it is sent
+ * explicitly rather than omitted so the UI never hides what it sends.
+ */
+export const DEFAULT_THINKING_LEVEL = "low";
 
 /**
  * The sandbox backends a space can be created with, in the order the
@@ -50,8 +65,14 @@ export function sandboxBackendHelp(backend) {
 }
 
 /**
- * Resolve the thinking-level options for the selected model. Uses the
- * model's `thinking_levels` when present, else the full default set.
+ * Resolve the reasoning-effort options for the selected model.
+ *
+ * The server has already unioned the baseline list with whatever the model
+ * advertised (`Nest.Models.ThinkingEffort.effective/2`), so its answer is used
+ * as-is: re-unioning here would be the same rule computed twice, and a client
+ * that quietly disagreed with the server would offer a level the server does
+ * not know about. The local list is only the fallback for a model the store
+ * has no entry for.
  *
  * `selectedModel` is the model `<select>`'s value, which is a `modelRef` —
  * `"provider/name"` — because the same model name can come from two providers

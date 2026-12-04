@@ -2,14 +2,25 @@ defmodule Nest.DotConfigJsDefaultsTest do
   @moduledoc """
   The Providers editor's copies are the server's values.
 
-  `assets/js/components/providerConstants.js` cannot read `Nest.DotConfig` — the
-  browser has no config file — so two things are written down twice: the two
-  silence bounds, and the protocols a provider may name. This pins both copies:
-  changing a default in `lib/nest/dot_config.ex` without the editor's
-  placeholder fails here, instead of leaving the GUI telling an operator that
-  leaving a field blank means the old number — and adding a protocol on one side
-  only fails here, instead of the editor offering a value the config refuses at
-  load (or the config accepting one the editor cannot express).
+  The browser cannot read `Nest.DotConfig` — it has no config file — so four
+  things are written down twice: the two silence bounds, the protocols a
+  provider may name, the reasoning-effort vocabulary, and the default
+  reasoning-effort level. This pins every copy:
+
+    * changing a silence default in `lib/nest/dot_config.ex` without the
+      editor's placeholder fails here, instead of leaving the GUI telling an
+      operator that leaving a field blank means the old number;
+    * adding a protocol on one side only fails here, instead of the editor
+      offering a value the config refuses at load (or the config accepting one
+      the editor cannot express);
+    * changing the effort vocabulary on one side only fails here, instead of the
+      picker suggesting a level the server rejects, or hiding one it accepts;
+    * changing the default effort on one side only fails here, instead of the UI
+      stating one level while an unconfigured agent runs at another.
+
+  The effort vocabulary is pinned through `providerConstants.js`, which is its
+  single definition in JS — `newSpaceForm.js` re-exports that same list rather
+  than keeping a second copy.
 
   The file is read directly rather than through `Nest.Test.SourceScan`, which
   exists to spread a tree-wide credo scan over the schedulers; this is one
@@ -40,5 +51,37 @@ defmodule Nest.DotConfigJsDefaultsTest do
     assert source =~
              "export const PROTOCOLS = " <>
                "[#{Enum.map_join(FieldValidation.protocols(), ", ", &inspect/1)}];"
+  end
+
+  test "the reasoning-effort vocabulary matches the server's" do
+    # The picker offers these as suggestions, and a level it does not know is
+    # still typable — but a level the *server* knows and the picker does not
+    # would be a discovery failure for the operator, so the two lists are
+    # pinned together here rather than left to drift.
+    source =
+      File.read!(Path.join(File.cwd!(), "assets/js/components/providerConstants.js"))
+
+    assert source =~
+             "export const THINKING_LEVELS = [\n" <>
+               Enum.map_join(DotConfig.thinking_levels(), ",\n", &("  " <> inspect(&1))) <>
+               ",\n];"
+  end
+
+  test "the reasoning-effort default matches the server's" do
+    # Both the new-space form and the spawn dialog send this explicitly, and the
+    # server falls back to the same value. A drift here would mean the UI states
+    # one level while an unconfigured agent runs at another.
+    new_space = File.read!(Path.join(File.cwd!(), "assets/js/utils/newSpaceForm.js"))
+
+    assert new_space =~
+             "export const DEFAULT_THINKING_LEVEL = " <>
+               inspect(DotConfig.default_thinking_effort()) <> ";"
+
+    # The spawn dialog has no thinking control, so it names the value inline.
+    spawn = File.read!(Path.join(File.cwd!(), "assets/js/components/SpawnAgentDialog.jsx"))
+
+    assert spawn =~
+             "const DEFAULT_THINKING_LEVEL = " <>
+               inspect(DotConfig.default_thinking_effort()) <> ";"
   end
 end

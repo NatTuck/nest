@@ -1,7 +1,8 @@
 defmodule NestWeb.LobbyChannel.ProvidersTest do
   @moduledoc """
-  Tests for the LobbyChannel `providers/0` serializer and the
-  `save_providers` handler.
+  Tests for the `save_providers` handler: what it persists, and what it
+  refuses. The `providers/0` serializer (and its save/read round trip) lives in
+  `providers_serialize_test.exs`.
 
   Runs `async: true`. The `"lobby"` PubSub topic *is* process-global, so a
   concurrent test's save lands in this test's mailbox too — which is why the
@@ -24,10 +25,7 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
   alias Nest.Accounts
   alias Nest.Accounts.Invite, as: InviteSchema
   alias Nest.Accounts.User, as: UserSchema
-  alias Nest.DotConfig.Provider
-  alias Nest.DotConfig.Writer
   alias Nest.Repo
-  alias NestWeb.LobbyChannel.Providers
 
   setup do
     local_file =
@@ -37,45 +35,6 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
     on_exit(fn -> File.rm(local_file) end)
 
     {:ok, local_file: local_file}
-  end
-
-  describe "providers/0" do
-    test "serializes the configured providers with string keys" do
-      providers = Providers.providers()
-
-      pegasus = Enum.find(providers, &(&1["name"] == "pegasus"))
-      assert pegasus["base_url"] == "http://pegasus:8080/v1"
-      assert pegasus["auto_models"] == true
-      assert pegasus["expose_models"] == false
-      assert pegasus["probe_multimodal"] == false
-      assert is_list(pegasus["models"])
-    end
-
-    test "persists expose_models and probe_multimodal through the writer and re-serializes them" do
-      providers = [
-        %Provider{
-          name: "exposed",
-          base_url: "http://exposed.example/v1",
-          api_key: "k",
-          protocol: "openai",
-          auto_models: false,
-          tags: [],
-          models: [],
-          auto_probe: true,
-          expose_models: true,
-          probe_multimodal: true
-        }
-      ]
-
-      assert :ok = Writer.save_providers(providers)
-
-      # `providers/0` reads the file the writer just wrote, so finding the
-      # provider here is the round-trip: a field the writer dropped would come
-      # back as the reader's default (`false`) instead.
-      exposed = Enum.find(Providers.providers(), &(&1["name"] == "exposed"))
-      assert exposed["expose_models"] == true
-      assert exposed["probe_multimodal"] == true
-    end
   end
 
   describe "handle_in(save_providers)" do
@@ -283,12 +242,30 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
     test "replies invalid_payload on a bad thinking-effort or probe_multimodal value", %{
       socket: socket
     } do
+      # An unknown *word* is no longer refused: a provider may accept a level
+      # this system has never been taught, and it is saved as free text so that
+      # model stays reachable. What is still refused is a value that is not a
+      # level at all — a non-positive number, or a non-string/non-integer.
+      #
+      # `""` is *not* in this list: on the write path it means "cleared field"
+      # and is stored as unset, which is different from the TOML reader, where a
+      # literal `thinking-effort = ""` is a typo that raises at load.
+      for bad <- [0, -1, 1.5, %{}] do
+        ref =
+          push(socket, "save_providers", %{
+            "providers" => [%{"name" => "acme", "default_thinking_effort" => bad}]
+          })
+
+        assert_reply ref, :error, %{"reason" => "invalid_payload"}
+      end
+
+      # A free-text level is accepted and persisted verbatim.
       ref =
         push(socket, "save_providers", %{
           "providers" => [%{"name" => "acme", "default_thinking_effort" => "turbo"}]
         })
 
-      assert_reply ref, :error, %{"reason" => "invalid_payload"}
+      assert_reply ref, :ok, %{}
 
       # A non-boolean `probe_multimodal` is a typo, not an opt-out: it raises
       # (as the TOML parser does) rather than being coerced to `false` and

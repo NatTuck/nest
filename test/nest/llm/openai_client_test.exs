@@ -298,7 +298,7 @@ defmodule Nest.LLM.OpenAIClientTest do
     end
 
     test "emits thinking fields according to thinking_effort" do
-      for {level, expected} <- [{:low, "low"}, {:medium, "medium"}, {:high, "high"}] do
+      for {level, expected} <- [{"low", "low"}, {"medium", "medium"}, {"high", "high"}] do
         payload =
           OpenAIClient.format_request_payload(%RunRequest{thinking_effort: level}, [])
 
@@ -306,16 +306,37 @@ defmodule Nest.LLM.OpenAIClientTest do
         refute Map.has_key?(payload, "chat_template_kwargs")
       end
 
-      # :xhigh maps to high for OpenAI-compatible servers.
-      xhigh = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: :xhigh}, [])
+      # "xhigh" is sent as itself. It used to be rewritten to "high" on the
+      # theory that OpenAI-compatible servers would reject it, which made the
+      # level unusable everywhere instead of only where it is unsupported: a
+      # server that understands it never received it. The model's own error is
+      # the authority, and it is visible.
+      xhigh = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: "xhigh"}, [])
 
-      assert xhigh["reasoning_effort"] == "high"
+      assert xhigh["reasoning_effort"] == "xhigh"
 
-      # :off disables thinking via chat_template_kwargs instead.
-      off = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: :off}, [])
+      # A numeric level goes out as a JSON *number*. Measured against
+      # V4.1-Flash: `50` is accepted, `"50"` is rejected with "must be an
+      # integer in 1..100". A stringified level is therefore a hard failure,
+      # not a cosmetic difference.
+      numeric = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: 50}, [])
 
-      assert off["chat_template_kwargs"] == %{"enable_thinking" => false}
-      refute Map.has_key?(off, "reasoning_effort")
+      assert numeric["reasoning_effort"] === 50
+
+      # A free-text level the system has never been taught is passed through
+      # untouched rather than dropped or rewritten.
+      free_text =
+        OpenAIClient.format_request_payload(%RunRequest{thinking_effort: "adaptive"}, [])
+
+      assert free_text["reasoning_effort"] == "adaptive"
+
+      # "off" and "none" disable thinking via chat_template_kwargs instead.
+      for off_level <- ["off", "none"] do
+        off = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: off_level}, [])
+
+        assert off["chat_template_kwargs"] == %{"enable_thinking" => false}
+        refute Map.has_key?(off, "reasoning_effort")
+      end
 
       # A nil effort emits no thinking fields at all.
       unset = OpenAIClient.format_request_payload(%RunRequest{thinking_effort: nil}, [])

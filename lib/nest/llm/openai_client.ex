@@ -103,25 +103,36 @@ defmodule Nest.LLM.OpenAIClient do
   end
 
   # Thinking (reasoning effort) is normalized across providers. For
-  # OpenAI-compatible servers, enabled levels map to `reasoning_effort`;
-  # `:off` disables thinking via `chat_template_kwargs.enable_thinking`
-  # (the mechanism reasoning models on vLLM/Olla/etc. expect). `:xhigh`
-  # isn't defined by OpenAI-compatible servers, so it falls back to
-  # `high`.
+  # OpenAI-compatible servers the value goes out as `reasoning_effort`, and the
+  # JSON *type* matters: measured against V4.1-Flash, `50` is accepted and
+  # `"50"` is rejected with "must be an integer in 1..100". So a numeric level
+  # is sent as a number and a named or free-text level as a string — the
+  # distinction is carried by the value's type, which is why
+  # `t:Nest.DotConfig.thinking_effort/0` is `integer() | String.t()` rather than
+  # an atom.
+  #
+  # `"off"` and `"none"` disable thinking via `chat_template_kwargs.enable_thinking`
+  # (the mechanism reasoning models on vLLM/Olla/etc. expect) rather than
+  # `reasoning_effort`, which has no "off" value everywhere.
   defp maybe_put_thinking(payload, nil), do: payload
 
-  defp maybe_put_thinking(payload, :off) do
+  defp maybe_put_thinking(payload, level) when level in ["off", "none"] do
     Map.put(payload, "chat_template_kwargs", %{"enable_thinking" => false})
   end
 
+  # Every value goes out untouched — a named level, a level a provider invented,
+  # or a number. Rewriting one would mean the agent asked for something and the
+  # provider was told something else, with nothing said about the difference;
+  # the model's own error is the authority on what it accepts, and it is visible.
+  #
+  # `"xhigh"` used to be rewritten to `"high"` on the theory that
+  # OpenAI-compatible servers would reject it. That was a guess, and it made the
+  # level unusable everywhere rather than only where it is unsupported: a server
+  # that understands it never received it. It is offered in the baseline list,
+  # so it is sent as itself.
   defp maybe_put_thinking(payload, level) do
-    Map.put(payload, "reasoning_effort", reasoning_effort(level))
+    Map.put(payload, "reasoning_effort", level)
   end
-
-  defp reasoning_effort(:low), do: "low"
-  defp reasoning_effort(:medium), do: "medium"
-  defp reasoning_effort(:high), do: "high"
-  defp reasoning_effort(:xhigh), do: "high"
 
   defp build_payload(request, opts) do
     format_request_payload(request, opts)
