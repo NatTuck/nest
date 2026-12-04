@@ -4,17 +4,21 @@ defmodule Nest.Agents.Agent.Config do
   `Nest.Agents.Agent` to keep the GenServer module under
   the credo line limit.
 
-  Owns three concerns:
+  Owns:
 
-    * `create_client_config/1` — build a `ClientConfig` from
-      the user's model attribute.
-    * `configured_context_limit/2` — read the optional
-      `context-limit` value for a `{provider, model}` pair from DotConfig.
-    * `configured_max_tool_iterations/0` — read the optional
-      `max-tool-iterations` value from DotConfig.
+    * `create_client_config/1` — build a `ClientConfig` from the user's model
+      attribute, including the resolved reasoning-effort level.
+    * `resolve_thinking_effort/1` — the level the model map and config ask for,
+      before any protocol question.
+    * `check_effort_protocol/2` — whether that level can actually be sent over
+      the client config's protocol. Public because the compaction summarizer
+      builds its own client config and must apply the same rule.
+    * `configured_context_limit/2`, `configured_max_tool_iterations/0` and the
+      `configured_*_thinking_effort/1` readers — the optional per-model,
+      per-provider and global values from DotConfig.
 
-  All three are pure functions (or pure reads of DotConfig
-  on disk). None of them mutate Agent state.
+  All of them are pure functions (or pure reads of DotConfig on disk). None of
+  them mutate Agent state.
   """
 
   alias Nest.ChatModel
@@ -33,7 +37,8 @@ defmodule Nest.Agents.Agent.Config do
   provider serving the same name stand in for this one.
   """
   @spec create_client_config(map()) ::
-          {:ok, ClientConfig.t()} | {:error, :no_model_name | Exception.t()}
+          {:ok, ClientConfig.t()}
+          | {:error, :no_model_name | Exception.t() | {:invalid_effort, String.t()}}
   def create_client_config(model) do
     case ChatModel.model_name(model) do
       nil -> {:error, :no_model_name}

@@ -90,6 +90,18 @@ describe("describeEditError", () => {
     );
   });
 
+  it("carries a server-worded refusal on the create path too", () => {
+    // The same refusal can reach a create (a root agent's model), and the two
+    // describe functions share one helper so neither can forget it and fall back
+    // to a bare code.
+    const message =
+      'Reasoning effort 50 cannot be sent to an Anthropic-protocol model: that protocol\'s knob is a token budget, so it accepts "high", "low", "max", "medium", "minimal", "xhigh", "off" or "none".';
+
+    expect(describeCreateError({ reason: "invalid_effort", message })).toBe(
+      message,
+    );
+  });
+
   it("names the non-regular config file, with or without the path", () => {
     // The edit path needs `err.path` too: the server refuses the workspace and
     // says which file, so the message must not drop it.

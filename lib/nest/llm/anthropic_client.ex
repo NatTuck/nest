@@ -252,10 +252,20 @@ defmodule Nest.LLM.AnthropicClient do
   # `check_effort_protocol/2` consults — one list, so the refusal and the mapping
   # cannot disagree.
   @doc """
-  The reasoning-effort levels the Anthropic protocol can express.
+  The reasoning-effort levels the Anthropic protocol can express, in ascending
+  effort order.
+
+  Sorted because this list reaches the user inside a refusal message, and
+  `Map.keys/1` order is alphabetical: `"high", "low", "max", "medium" …` reads
+  as noise where effort order reads as a scale.
+
+  Distinct from `Nest.DotConfig.thinking_levels/0`, which is the *baseline
+  vocabulary* offered for every model. This one is the subset this protocol can
+  put on the wire, and it is the authority both the budget mapping and the
+  refusal consult.
   """
   @spec thinking_levels() :: [String.t()]
-  def thinking_levels, do: Map.keys(@thinking_budgets)
+  def thinking_levels, do: Enum.sort(Map.keys(@thinking_budgets))
 
   defp maybe_put_thinking(payload, nil, _max_tokens), do: payload
   defp maybe_put_thinking(payload, level, _max_tokens) when level in ["off", "none"], do: payload

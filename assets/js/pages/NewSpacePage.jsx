@@ -317,7 +317,7 @@ export function NewSpacePage() {
             // Matches this page's other fields (`px-4 py-3`, `transition-all`)
             // rather than the dialog-sized default, so the control is not
             // visibly smaller than the model select directly above it.
-            className="px-4 py-3 border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500 transition-all"
+            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
           />
         </div>
         {requiresWorkspace && (

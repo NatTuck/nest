@@ -34,6 +34,14 @@ defmodule NestWeb.LobbyChannel.AgentErrors do
       :agent_busy ->
         {:error, %{"reason" => "agent_busy"}}
 
+      # A refusal that carries its own explanation. The reasoning-effort one
+      # names the level that could not be sent and the levels that would work, so
+      # the code alone is not actionable — and a user's own level choice is not a
+      # server fault, so it must not be logged at `:error` by the arm below.
+      # (`tagged_payload/2` covers this for the create and edit paths.)
+      {:invalid_effort, _message} = refusal ->
+        {:error, ErrorPayload.from_reason(refusal)}
+
       {:invalid_model, _} ->
         {:error, %{"reason" => "invalid_model"}}
 
@@ -45,6 +53,11 @@ defmodule NestWeb.LobbyChannel.AgentErrors do
         {:error, ErrorPayload.from_reason(other)}
     end
   end
+
+  # Reasons that carry their whole reply themselves — `ErrorPayload.from_reason/1`
+  # builds every key. Listed once because `tagged_payload/2` is the single place
+  # they are answered.
+  @verbatim_reasons [:config_file_not_regular, :invalid_effort]
 
   # The edit path's refusals whose reply code is the reason's own name. One
   # entry, and deliberately not the workspace trio `@simple_reasons` carries:
@@ -203,7 +216,13 @@ defmodule NestWeb.LobbyChannel.AgentErrors do
   # user which file to replace.
   #
   # Each takes a `{log_prefix, fallback_code}` context; only the last arm uses it.
-  defp tagged_payload({:config_file_not_regular, _path, _type} = tagged, _context) do
+  # Reasons whose reply `ErrorPayload.from_reason/1` builds in full: the config
+  # file one carries a path and a type, the reasoning-effort one carries the
+  # server's own wording. One arm for both, so a new verbatim reason is one list
+  # entry rather than another clause — and, being a `tagged_payload/2` clause, it
+  # covers the create and edit paths at once.
+  defp tagged_payload(tagged, _context)
+       when is_tuple(tagged) and elem(tagged, 0) in @verbatim_reasons do
     {:error, ErrorPayload.from_reason(tagged)}
   end
 
