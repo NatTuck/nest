@@ -345,4 +345,25 @@ defmodule Nest.LLM.AnthropicClientTest do
       end
     end
   end
+
+  describe "thinking_levels/0" do
+    test "lists the expressible levels in ascending effort order" do
+      # The order is user-facing: this list is interpolated into the refusal a
+      # user reads when their level cannot be sent. It therefore has to be effort
+      # order, not the alphabetical order `Map.keys/1` would give — and because
+      # `Enum.sort(Map.keys(...))` is *also* alphabetical, the order has to come
+      # from the table rather than be derived from it. That is what this pins.
+      levels = AnthropicClient.thinking_levels()
+
+      assert levels == ["minimal", "low", "medium", "high", "xhigh", "max"]
+
+      # Every expressible level is one the baseline vocabulary already knows, so
+      # the refusal can never name a level the picker would not offer.
+      assert levels -- Nest.DotConfig.thinking_levels() == []
+
+      # And each is ordered as a prefix-compatible suffix of the baseline, so the
+      # two lists read as the same scale.
+      assert Enum.take(Nest.DotConfig.thinking_levels(), -length(levels)) == levels
+    end
+  end
 end

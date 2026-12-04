@@ -95,7 +95,7 @@ describe("describeEditError", () => {
     // describe functions share one helper so neither can forget it and fall back
     // to a bare code.
     const message =
-      'Reasoning effort 50 cannot be sent to an Anthropic-protocol model: that protocol\'s knob is a token budget, so it accepts "high", "low", "max", "medium", "minimal", "xhigh", "off" or "none".';
+      'Reasoning effort 50 cannot be sent to an Anthropic-protocol model: that protocol\'s knob is a token budget, so it accepts "minimal", "low", "medium", "high", "xhigh", "max", "off" or "none".';
 
     expect(describeCreateError({ reason: "invalid_effort", message })).toBe(
       message,

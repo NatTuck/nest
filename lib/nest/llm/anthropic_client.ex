@@ -239,33 +239,36 @@ defmodule Nest.LLM.AnthropicClient do
   # The budget is capped at half the output allowance, so a level can be
   # unreachable at a small allowance: with the default 32k allowance every level
   # from `"high"` up resolves to 16k.
-  @thinking_budgets %{
-    "minimal" => 2_000,
-    "low" => 4_000,
-    "medium" => 8_000,
-    "high" => 16_000,
-    "xhigh" => 32_000,
-    "max" => 64_000
-  }
+  # The level-to-budget table, in ascending effort order. The *list* is the
+  # order: `Map.keys/1` on a flat map returns term order (alphabetical), which is
+  # not a scale — and this list reaches the user inside a refusal message, where
+  # `"high", "low", "max", "medium", …` reads as noise. Sorting the keys would
+  # reproduce that same alphabetical order, so the ordering has to live in the
+  # data rather than be derived from it.
+  @thinking_budgets [
+    {"minimal", 2_000},
+    {"low", 4_000},
+    {"medium", 8_000},
+    {"high", 16_000},
+    {"xhigh", 32_000},
+    {"max", 64_000}
+  ]
 
-  # The levels this protocol can express. Public because it is the authority
-  # `check_effort_protocol/2` consults — one list, so the refusal and the mapping
-  # cannot disagree.
+  @thinking_budget_map Map.new(@thinking_budgets)
+
+  # The levels this protocol can express, in ascending effort order. Public
+  # because it is the authority `check_effort_protocol/2` consults — one table,
+  # so the refusal and the mapping cannot disagree.
+  #
+  # Distinct from `Nest.DotConfig.thinking_levels/0`, which is the *baseline
+  # vocabulary* offered for every model. This one is the subset this protocol can
+  # put on the wire.
   @doc """
   The reasoning-effort levels the Anthropic protocol can express, in ascending
   effort order.
-
-  Sorted because this list reaches the user inside a refusal message, and
-  `Map.keys/1` order is alphabetical: `"high", "low", "max", "medium" …` reads
-  as noise where effort order reads as a scale.
-
-  Distinct from `Nest.DotConfig.thinking_levels/0`, which is the *baseline
-  vocabulary* offered for every model. This one is the subset this protocol can
-  put on the wire, and it is the authority both the budget mapping and the
-  refusal consult.
   """
   @spec thinking_levels() :: [String.t()]
-  def thinking_levels, do: Enum.sort(Map.keys(@thinking_budgets))
+  def thinking_levels, do: Enum.map(@thinking_budgets, &elem(&1, 0))
 
   defp maybe_put_thinking(payload, nil, _max_tokens), do: payload
   defp maybe_put_thinking(payload, level, _max_tokens) when level in ["off", "none"], do: payload
@@ -278,7 +281,7 @@ defmodule Nest.LLM.AnthropicClient do
   end
 
   defp thinking_budget(level, max_tokens) do
-    case Map.get(@thinking_budgets, level) do
+    case Map.get(@thinking_budget_map, level) do
       nil ->
         nil
 
