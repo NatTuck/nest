@@ -33,11 +33,12 @@ defmodule Nest.Models.MultiModalTest do
   @image %{"input" => ["image"]}
   @text_only %{"input" => []}
 
-  # Exactly right for the probe's image A and image B respectively, and
-  # different from each other. The ground truth is documented in
-  # `Nest.LLM.MultimodalProbe`, and the probe's own tests pin the payloads.
-  @answer_a "There are 4 shapes and the largest is the green circle."
-  @answer_b "There are 7 shapes and the largest is a yellow triangle."
+  # Exactly right about all three graded facts for the probe's image A and
+  # image B respectively, and different from each other. The ground truth is
+  # documented in `Nest.LLM.MultimodalProbe`, and the probe's own tests pin
+  # the payloads.
+  @answer_a "The largest object is a green circle, and the smallest objects are red."
+  @answer_b "The largest object is a yellow triangle, and the smallest objects are blue."
 
   # A provider configured well enough for the probe to build a request: a
   # base URL it can speak, an OpenAI protocol, a literal key, and the opt-in.
