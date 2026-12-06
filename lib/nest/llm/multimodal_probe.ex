@@ -70,21 +70,22 @@ defmodule Nest.LLM.MultimodalProbe do
 
   ## Cost and latency
 
-  Every request carries a short receive/connect timeout (20 s, or the
-  provider's own `first_byte_timeout_seconds` when smaller) and Req's retries
-  are disabled, because a scan runs this and must never hang startup. A
-  timeout is `:unknown`, never `:negative`.
+  A probe is up to two requests (one per image), and each carries a short
+  receive/connect timeout (20 s, or the provider's own
+  `first_byte_timeout_seconds` when smaller); Req's retries are disabled,
+  because a scan runs this and must never hang startup. A timeout is
+  `:unknown`, never `:negative`.
 
-  A scan does not, however, wait for a probe. `Nest.Models` runs each
-  provider's query under its own Task and caps the *first* broadcast at its
-  5 s deadline, so two 20 s requests per unknown model can easily outlive it:
-  a probed model stays `multi_modal: nil` in the payload until the provider's
-  query finishes and its late `models_updated` lands, and
-  `{:models_scan_complete, _}` -- which re-enables the GUI's rescan button --
-  fires before the probes have answered. That is a known defect, not a design
-  choice: the deadline bounds the whole scan and there is no per-scan probe
-  budget to keep probing inside it. See the note at
-  `Nest.Models.query_provider/1`.
+  A probe is *not* bounded by those timeouts alone. `Nest.Models` gives every
+  probe of a scan one shared, absolute deadline inside the scan's own budget
+  (`Nest.Models.MultiModal.probe/3`), and stops waiting for a probe that
+  reaches it: the probe runs in a task that is killed there, so a provider's
+  probing as a whole stops inside the budget instead of each probe getting a
+  fresh allowance. A scan that probes therefore announces
+  `{:models_scan_complete, _}` only once no probe of that scan is still
+  outstanding, and the payload it carries already has the probed models'
+  modality. The deadline is placed a margin before the scan's own deadline so
+  that a verdict is returned and merged before completion can be announced.
   """
 
   alias Nest.DotConfig
