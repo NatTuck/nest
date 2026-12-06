@@ -35,6 +35,8 @@ defmodule Nest.Models.MultiModal do
   to the agent.
   """
 
+  require Logger
+
   alias Nest.DotConfig.Provider
   alias Nest.LLM.MultimodalCache
   alias Nest.LLM.MultimodalProbe
@@ -54,27 +56,115 @@ defmodule Nest.Models.MultiModal do
   def resolve(%Provider{} = provider, name, detected),
     do: resolve(provider, name, detected, &cached_probe/2)
 
+  @doc """
+  Whether `entry` is a model this provider opted into probing, and whose
+  `/models` body said nothing about modality — the only case that costs a
+  request.
+  """
+  @spec probe_needed?(Provider.t(), map()) :: boolean()
+  def probe_needed?(%Provider{probe_multimodal: true}, %{multi_modal: nil}), do: true
+  def probe_needed?(_provider, _entry), do: false
+
+  @typedoc """
+  An absolute deadline on the monotonic clock (`System.monotonic_time/1`
+  milliseconds), or `:infinity` for "no bound".
+
+  A scan hands every probe the same instant, so a provider's probing as a
+  whole stops at the scan's budget rather than each probe getting a fresh
+  full allowance.
+  """
+  @type deadline() :: integer() | :infinity
+
+  @doc """
+  The probe verdict for `name` on `provider`, bounded by `deadline`.
+
+  A cached verdict answers for free. A miss probes and stores a definite
+  answer. `:unknown` is not a finding and is deliberately not stored, so a
+  provider that is momentarily unreachable is probed again next scan instead
+  of staying unknown for a week.
+
+  The deadline is enforced here rather than by shortening the probe's own
+  HTTP timeouts: a probe is up to *two* requests, and both have to be inside
+  the budget, so the whole probe runs in a task that is killed when the
+  budget is gone. A probe with no budget left is never started at all — the
+  point of the budget is that a scan's completion is truthful, and a request
+  fired with no time to answer can only produce `:unknown` after the fact.
+  """
+  @spec probe(Provider.t(), String.t(), deadline()) :: :positive | :negative | :unknown
+  def probe(%Provider{} = provider, name, deadline) when is_binary(name),
+    do: cached_probe(provider, name, deadline)
+
+  @doc """
+  The three-valued vocabulary for a probe `verdict`: `nil` for `:unknown`,
+  which is "nothing declares this", not a claim of text-only.
+  """
+  @spec vocabulary(:positive | :negative | :unknown) :: map() | nil
+  def vocabulary(:positive), do: @image_input
+  def vocabulary(:negative), do: @text_only
+  def vocabulary(:unknown), do: nil
+
   # A cached verdict answers for free; a miss falls through to the real
   # probe and remembers what it settles on. `:unknown` is not a finding
   # and is deliberately not stored (`MultimodalCache.put/3` ignores it),
   # so a provider that is momentarily unreachable is probed again next
   # scan instead of staying unknown for a week.
-  defp cached_probe(provider, name) do
+  defp cached_probe(provider, name), do: cached_probe(provider, name, :infinity)
+
+  defp cached_probe(provider, name, deadline) do
     case MultimodalCache.get(provider, name) do
       :positive -> :positive
       :negative -> :negative
-      nil -> probe_and_cache(provider, name)
+      nil -> probe_and_cache(provider, name, deadline)
     end
   end
 
-  defp probe_and_cache(provider, name) do
-    case MultimodalProbe.probe(provider, name) do
+  defp probe_and_cache(provider, name, deadline) do
+    case probe_within(provider, name, deadline) do
       :unknown ->
         :unknown
 
       verdict ->
         MultimodalCache.put(provider, name, verdict)
         verdict
+    end
+  end
+
+  defp probe_within(provider, name, :infinity), do: MultimodalProbe.probe(provider, name)
+
+  defp probe_within(provider, name, deadline) do
+    case remaining_ms(deadline) do
+      0 -> :unknown
+      remaining -> bounded(fn -> MultimodalProbe.probe(provider, name) end, remaining)
+    end
+  end
+
+  defp remaining_ms(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  # Run `fun` for at most `remaining_ms`.
+  #
+  # `async_nolink` on purpose: a *linked* task would kill this caller when it
+  # dies abnormally, and a link's exit cannot be rescued. `MultimodalProbe`
+  # documents that it never raises, but a provider's whole model list must not
+  # rest on that: unlinked, a probe that dies abnormally costs exactly one
+  # model's verdict.
+  #
+  # The two ways to end early are deliberately not the same outcome. Running
+  # out of budget is the expected path — the scan asked for a bound and got
+  # it — so it is silent. A task that *died* is a bug, and it warns.
+  defp bounded(fun, remaining_ms) do
+    task = Task.Supervisor.async_nolink(Nest.Models.TaskSupervisor, fun)
+
+    case Task.yield(task, remaining_ms) do
+      {:ok, verdict} ->
+        verdict
+
+      {:exit, reason} ->
+        Logger.warning("Model probe crashed: #{inspect(reason)}")
+        :unknown
+
+      nil ->
+        Task.shutdown(task, :brutal_kill)
+        :unknown
     end
   end
 
