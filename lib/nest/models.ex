@@ -88,50 +88,16 @@ defmodule Nest.Models do
   alias Nest.Models.Catalog
   alias Nest.Models.ContextLimits
   alias Nest.Models.MultiModal
+  alias Nest.Models.ScanBudget
 
   @type source :: Nest.LLM.Discover.source()
-
-  # How long a scan waits for the `/models` fetch of every auto provider.
-  @models_fetch_deadline_ms 5_000
-
-  # How much longer a scan that opted into multi-modal probing may run, on top
-  # of the fetch deadline, so its probes can actually finish.
-  #
-  # A probe is up to two requests of up to 20 s each (`MultimodalProbe`), and
-  # the measured cost on a real provider is ~11 s per model. Probing runs
-  # concurrently (see `@probe_max_concurrency`), so one round of up to four
-  # models costs about one model's worth of wall clock; 25 s covers two such
-  # rounds with room to spare on a slow host.
-  #
-  # This is a *hard* bound, not a hope: it is the scan's own deadline timer,
-  # and the probe path is given an instant inside it as an absolute deadline so
-  # it stops asking rather than overrunning. Without it the deadline fired
-  # while probes were still in flight, so `{:models_scan_complete, _}` — which
-  # re-enables the GUI's rescan button — fired before the probed models were in
-  # the payload.
-  @probe_budget_ms 25_000
-
-  # How much earlier than the scan's own deadline the probes must give up.
-  #
-  # The budget bounds the *probing*; this margin guarantees the answers get
-  # home. A probe that finished at exactly the scan deadline would race the
-  # deadline timer for the GenServer's mailbox, and if the timer won, the scan
-  # would announce completion for a payload missing precisely the models the
-  # budget existed to wait for — the original bug, narrowed to a race. Probing
-  # stops this much sooner, which is time for the probe's verdict to be
-  # returned, folded into the provider's result, sent to the GenServer, and
-  # merged before the timer can fire.
-  #
-  # A few hundred milliseconds is ample: every step it covers is an in-memory
-  # handoff between local processes, not a network round trip. It is not free
-  # of the budget, it is taken out of it.
-  @probe_deadline_slack_ms 500
 
   # How many models of one provider are probed at once. A probe is network
   # bound and idle between its two requests, so a handful in flight turns a
   # provider's probes from a serial ~11 s per model into roughly one model's
   # latency. Four is deliberately modest: it bounds the burst a single rescan
-  # aims at a local inference server, which is where this matters most.
+  # aims at a local inference server, which is where this matters most. The
+  # scan's *time* budget lives in `Nest.Models.ScanBudget`.
   @probe_max_concurrency 4
 
   def start_link(_opts) do
@@ -493,7 +459,7 @@ defmodule Nest.Models do
     providers = auto_providers(state.static_config)
     names = MapSet.new(providers, & &1.name)
     scan_id = System.unique_integer([:positive])
-    deadline = scan_deadline(providers)
+    deadline = ScanBudget.deadline(providers)
 
     # Seed the accumulator with the previous auto-discovered entries
     # for the providers this scan will query, so the scan's broadcast
@@ -529,54 +495,11 @@ defmodule Nest.Models do
         run_scan(parent, providers, deadline)
       end)
 
-      timer = Process.send_after(self(), :models_scan_deadline, scan_budget_ms(providers))
+      timer = Process.send_after(self(), :models_scan_deadline, ScanBudget.budget_ms(providers))
 
       %{state | scan: %{scan | timer: timer}}
     end
   end
-
-  # How long this scan's models can still change. A scan that probes needs
-  # room for the probes as well as for the `/models` fetch; a scan that does
-  # not probe is bounded exactly as it always was.
-  defp scan_budget_ms(providers) do
-    if probes?(providers) do
-      fetch_deadline_ms() + probe_budget_ms()
-    else
-      fetch_deadline_ms()
-    end
-  end
-
-  # The instant the probes must be finished by: the scan's own deadline minus
-  # the slack, so a probe that uses its whole budget still has its answer
-  # delivered and merged before the deadline timer can announce completion.
-  #
-  # The slack is clamped to half the budget, so a deliberately small budget (a
-  # test's few hundred milliseconds) cannot push the probe deadline back before
-  # the scan even started.
-  defp scan_deadline(providers) do
-    now = System.monotonic_time(:millisecond)
-
-    if probes?(providers) do
-      now + fetch_deadline_ms() + probe_budget_ms() - slack_ms()
-    else
-      now + fetch_deadline_ms()
-    end
-  end
-
-  defp probes?(providers), do: Enum.any?(providers, & &1.probe_multimodal)
-
-  defp slack_ms, do: min(probe_slack_ms(), div(probe_budget_ms(), 2))
-
-  # The budget constants are read through here so a test can shrink them to
-  # milliseconds. `config :nest, :models_probe_budget_ms` and friends are unset
-  # in production, where the module attributes apply; a test that sets them gets
-  # a scan whose whole budget elapses in a few hundred milliseconds instead of
-  # half a minute, with no sleep and no timing threshold.
-  defp fetch_deadline_ms, do: config(:models_fetch_deadline_ms, @models_fetch_deadline_ms)
-  defp probe_budget_ms, do: config(:models_probe_budget_ms, @probe_budget_ms)
-  defp probe_slack_ms, do: config(:models_probe_slack_ms, @probe_deadline_slack_ms)
-
-  defp config(key, default), do: Application.get_env(:nest, key, default)
 
   defp run_scan(parent, providers, deadline) do
     providers

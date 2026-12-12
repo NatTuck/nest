@@ -179,14 +179,14 @@ defmodule Nest.Models.ProbeScanTest do
   end
 
   describe "the probe deadline's margin before the scan deadline" do
-    # A tiny budget so the whole window elapses in under a second instead of
-    # half a minute. The scan's own timer is `fetch + budget` (850 ms); the
-    # probes are given `fetch + budget - slack` (500 ms). The gap between the
-    # two is the margin whose absence this test pins.
+    # A tiny budget so the whole window elapses in a quarter of a second
+    # instead of half a minute. The scan's own timer is `fetch + budget`
+    # (450 ms); the probes are given `fetch + budget - slack` (250 ms). The gap
+    # between the two is the margin whose absence this test pins.
     setup do
       Application.put_env(:nest, :models_fetch_deadline_ms, 50)
-      Application.put_env(:nest, :models_probe_budget_ms, 800)
-      Application.put_env(:nest, :models_probe_slack_ms, 350)
+      Application.put_env(:nest, :models_probe_budget_ms, 400)
+      Application.put_env(:nest, :models_probe_slack_ms, 200)
 
       on_exit(fn ->
         Application.delete_env(:nest, :models_fetch_deadline_ms)
@@ -198,13 +198,14 @@ defmodule Nest.Models.ProbeScanTest do
     test "a probe cut off by the margin is reported, not raced against the scan timer" do
       install_provider(listing(["m1"]))
 
-      # The probe's two requests park 300 ms each, so it settles at ~600 ms:
-      # *past* the probes' 500 ms window but comfortably *inside* the scan's
-      # own 850 ms timer. That is exactly the band the margin exists for.
-      # Without it the probe deadline equals the scan deadline, this probe
-      # answers at 600 ms and the model comes back `:positive` — so
+      # The probe's two requests park 150 ms each, so it cannot settle before
+      # 300 ms: *past* the probes' 250 ms window but comfortably *inside* the
+      # scan's own 450 ms timer. That is exactly the band the margin exists
+      # for. Without it the probe deadline equals the scan deadline, this probe
+      # answers at 300 ms, and the model comes back `:positive` — so
       # `multi_modal == nil` below is a real discriminator, not a timing
-      # measurement.
+      # measurement: the 150 ms is a floor the stub cannot answer under, not an
+      # estimate of how long it takes.
       #
       # Both requests answer *correctly* (A first, then B) so the only thing
       # that can make this model unknown is the deadline: a wrong answer here
@@ -220,7 +221,7 @@ defmodule Nest.Models.ProbeScanTest do
         receive do
           :never -> :unreachable
         after
-          300 -> openai_answer(answer)
+          150 -> openai_answer(answer)
         end
       end)
 
