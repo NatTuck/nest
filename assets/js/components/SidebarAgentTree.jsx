@@ -19,6 +19,7 @@ import {
   countArchived,
 } from "../utils/agentTree";
 import { StatusDot } from "./StatusDot";
+import { ConfirmArchiveAgentDialog } from "./ConfirmArchiveAgentDialog.jsx";
 
 /**
  * The full fact behind a row's job count (#174/#175). The parens are compact, so
@@ -206,6 +207,11 @@ export function AgentTreeRow({
   const onCurrentPath = ancestors.has(agent.name);
   const expanded = onCurrentPath || storedExpanded;
   const [restoreError, setRestoreError] = useState(null);
+  // The archive confirmation is a dialog rather than an armed button because
+  // three consequences need room: it stops the agent and everything below it,
+  // it deletes the agent's scratch directory irreversibly, and it can otherwise
+  // be undone with Restore. See `ConfirmArchiveAgentDialog`.
+  const [archiveOpen, setArchiveOpen] = useState(false);
 
   // A row is reporting the client's own join state whenever its channel is
   // being joined — and that is not only the row the route selects: clicking a
@@ -331,7 +337,26 @@ export function AgentTreeRow({
             Restore
           </button>
         )}
+        {!isArchived && (
+          <button
+            type="button"
+            onClick={() => setArchiveOpen(true)}
+            className="mr-2 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5"
+            aria-label={`Archive ${agent.name}`}
+            title="Archive agent"
+          >
+            Archive
+          </button>
+        )}
       </div>
+      {!isArchived && (
+        <ConfirmArchiveAgentDialog
+          open={archiveOpen}
+          name={agent.name}
+          spaceId={agent.space_id}
+          onClose={() => setArchiveOpen(false)}
+        />
+      )}
       {restoreError && (
         <p role="alert" className="pl-3 py-0.5 text-xs text-red-600">
           {restoreError}

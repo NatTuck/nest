@@ -6,7 +6,14 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, act, fireEvent, within } from "@testing-library/react";
+import {
+  render,
+  screen,
+  act,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 import { Sidebar } from "./Sidebar";
@@ -1796,6 +1803,81 @@ describe("Sidebar agent unarchiving", () => {
 
     const payload = await pushPromise;
     expect(payload).toEqual({ name: "old-agent", space_id: 7 });
+  });
+});
+
+describe("Sidebar agent archiving", () => {
+  // Archiving is not a one-click action: the row's button opens a confirmation,
+  // and only that confirmation pushes. The three consequences are the dialog's
+  // (`ConfirmArchiveAgentDialog.test.jsx` pins the sentences); what the tree owes
+  // here is the button on an active row, the right agent in the dialog, and the
+  // push.
+  function renderActiveAgent(spaceId = 7) {
+    act(() => {
+      useStore.setState({
+        agents: [
+          {
+            name: "busy-bee",
+            space_id: spaceId,
+            parentId: null,
+            parentName: null,
+            depth: 0,
+          },
+        ],
+        archivedAgents: [],
+        spaces: [{ id: spaceId, slug: "my-space", name: "My Space" }],
+      });
+    });
+
+    return render(
+      <MemoryRouter initialEntries={["/space/my-space"]}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+  }
+
+  it("offers Archive on an active row, and confirms before anything is pushed", () => {
+    renderActiveAgent();
+
+    // Nothing is archived merely by pressing the row's button.
+    act(() => {
+      screen.getByRole("button", { name: /archive busy-bee/i }).click();
+    });
+
+    const dialog = screen.getByRole("dialog", { name: "Archive busy-bee" });
+    expect(dialog).toBeInTheDocument();
+    // The irreversible half is named with this agent's own path.
+    expect(within(dialog).getByText("/tmp/busy-bee/")).toBeInTheDocument();
+
+    act(() => {
+      within(dialog).getByRole("button", { name: "Cancel" }).click();
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("confirming Archive pushes archive_agent with the agent name and space id", async () => {
+    renderActiveAgent();
+
+    act(() => {
+      screen.getByRole("button", { name: /archive busy-bee/i }).click();
+    });
+
+    const pushPromise = captureNextPush("lobby", "archive_agent");
+    act(() => {
+      within(screen.getByRole("dialog"))
+        .getByRole("button", { name: "Archive" })
+        .click();
+    });
+
+    const payload = await pushPromise;
+    expect(payload).toEqual({ name: "busy-bee", space_id: 7 });
+
+    // The reply closes the dialog: the row's move into the Archived group is the
+    // server's `agent:archived` frame, not a guess this dialog makes.
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 });
 

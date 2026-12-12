@@ -43,6 +43,7 @@ import { useScrollToBottom } from "../hooks/useScrollToBottom";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useOnDesktop } from "../hooks/useOnDesktop";
 import { useAgentMode } from "../hooks/useAgentMode";
+import { useCloneAgent } from "../hooks/useCloneAgent";
 import { buildChatHistory } from "../utils/chatHistory.js";
 import { describeEditError, getStatusLabel } from "../utils/chatErrors.js";
 import { errorText } from "../utils/errorText";
@@ -496,6 +497,15 @@ export function ChatPage() {
     });
   };
 
+  // Clone the agent as it was at one of its messages (#238). The push, the
+  // navigation to the new agent and the wording of a refusal are the hook's.
+  const handleClone = useCloneAgent({
+    name,
+    spaceId,
+    spaceSlug,
+    setError: setSendError,
+  });
+
   // Show initial loading state while we attempt first join
   if (isUnknown) {
     return <ChatLoading name={name} />;
@@ -523,6 +533,7 @@ export function ChatPage() {
         historyError={historyError}
         onLoadHistory={loadHistoryPage}
         onLoadOlder={loadOlderHistory}
+        onClone={handleClone}
         name={name}
         loading={conversationLoading}
         setScrollContainerEl={setScrollContainerEl}

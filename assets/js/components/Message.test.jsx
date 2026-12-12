@@ -8,7 +8,7 @@
  * output rather than as markdown (issue #139).
  */
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MessageBubble } from "./Message";
 import { CollapsedHistory } from "./CollapsedHistory";
 import { useStore } from "../store";
@@ -684,5 +684,71 @@ describe("Message peer deliveries", () => {
     );
 
     expect(screen.getByText(/\| mode: plan\]/)).toBeInTheDocument();
+  });
+});
+
+describe("Message clone control (#238)", () => {
+  // The clone control is offered on a completed assistant row and nowhere else:
+  // a clone is a copy of what the model had said and been told up to this
+  // message, so a user row, a tool result or a system row has no "here" to fork
+  // at, and a streaming row is not settled yet.
+  it("clones from an assistant row, and only from an assistant row", () => {
+    const onClone = vi.fn();
+
+    const { unmount } = render(
+      <MessageBubble
+        agentName="test-agent"
+        message={assistantMessage()}
+        onClone={onClone}
+      />,
+    );
+
+    const actions = screen.getByTestId("message-actions");
+    const button = screen.getByRole("button", { name: /clone from here/i });
+    expect(actions).toContainElement(button);
+
+    fireEvent.click(button);
+    // The index, not the message: it is what the server forks at.
+    expect(onClone).toHaveBeenCalledWith(2);
+    unmount();
+
+    for (const role of ["user", "tool", "system"]) {
+      const { unmount: stop } = render(
+        <MessageBubble
+          agentName="test-agent"
+          message={{
+            index: 4,
+            role,
+            parts: [{ kind: "text", text: "body" }],
+          }}
+          onClone={onClone}
+        />,
+      );
+
+      expect(
+        screen.queryByRole("button", { name: /clone from here/i }),
+        role,
+      ).toBeNull();
+      stop();
+    }
+
+    onClone.mockClear();
+  });
+
+  it("is not offered on a streaming row", () => {
+    // The partial's message is not finished, so there is nothing settled to
+    // fork from — and the row that renders it (`StreamingMessage`) has no
+    // handler anyway.
+    render(
+      <MessageBubble
+        agentName="test-agent"
+        message={{ ...assistantMessage(), isPartial: true }}
+        onClone={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByRole("button", { name: /clone from here/i }),
+    ).toBeNull();
   });
 });
