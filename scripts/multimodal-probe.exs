@@ -1,23 +1,27 @@
 #!/usr/bin/env elixir
-# One-off diagnostic probe (NOT part of the test suite, NOT committed):
-# does each target model actually ACCEPT and PERCEIVE image input?
+# Diagnostic probe (a tracked script, not part of the test suite): does each
+# target model actually ACCEPT and PERCEIVE image input?
 #
 # Run with:
 #
 #     cd /home/nat/Code/nest && elixir scripts/multimodal-probe.exs
 #
-# Why this exists: the provider metadata the app relies on carries no modality
-# information for some of these endpoints (raven.ferrus.net/v1/models returns
-# one model whose keys are id/created/context_length/max_input_tokens/pricing/
-# owned_by only), so `file-read` fails closed and refuses to attach an image.
-# Metadata is not evidence. This script sends real images and reads what comes
-# back.
+# Why this exists: the provider metadata the app relies on may carry no modality
+# information at all (raven.ferrus.net/v1/models returns entries whose keys are
+# id/created/max_model_len/owned_by only), so `file-read` fails closed and
+# refuses to attach an image. Metadata is not evidence. This script sends real
+# images and reads what comes back.
 #
 # Design (see the report it prints):
 #   * two 128x128 PNGs whose contents are verified from the rendered pixels via
 #     ImageMagick connected-component analysis (so the ground truth is measured,
 #     not asserted);
-#   * a question with a verifiable two-part answer (shape count + largest colour);
+#   * a question with a verifiable answer -- the largest object's colour and
+#     shape, and the smallest objects' colour -- matching what
+#     `Nest.LLM.MultimodalProbe` grades. The object *count* is measured and
+#     reported but deliberately not graded: counting is arithmetic rather than
+#     perception, and a model that enumerated every object correctly was seen to
+#     miscount the small ones;
 #   * a mandatory differential: the same question about two DIFFERENT images.
 #     Identical answers for different images means the model is guessing;
 #   * a text-only control per target, so a failure can be attributed to images
@@ -45,8 +49,8 @@ defmodule MultimodalProbe do
   @log_dir Path.expand("../notes/test-runs", __DIR__)
 
   @question """
-  Look at the attached image. How many shapes does it contain, and what colour is the largest shape? \
-  Answer in one short sentence.
+  Look at the attached image. What colour and shape is the largest object, and \
+  what colour are the smallest objects? Answer in one short sentence.
   """
   @text_question "Reply with exactly this token and nothing else: TEXT-CONTROL-OK"
 
@@ -55,20 +59,27 @@ defmodule MultimodalProbe do
   # length`, `content: null` on the previous attempt).
   @max_tokens 4_000
 
-  # Ground truth. `count`/`colour` are re-measured from the rendered PNG before
-  # any request is sent; a mismatch aborts the run (a wrong probe is worthless).
+  # Ground truth. Every graded fact here is re-measured from the rendered PNG
+  # before any request is sent -- the object count and the largest object's
+  # colour and shape, plus the colour of the smallest objects -- and a mismatch
+  # aborts the run (a wrong probe is worthless). `count` is measured and
+  # reported but not graded; see the header.
   @image_a %{
     key: :a,
     file: "image-a.png",
     count: 4,
-    colour: "green",
+    largest_colour: "green",
+    largest_shape: "circle",
+    smallest_colour: "red",
     desc: "three 24x24 red squares + one 64px-diameter green circle"
   }
   @image_b %{
     key: :b,
     file: "image-b.png",
     count: 7,
-    colour: "yellow",
+    largest_colour: "yellow",
+    largest_shape: "triangle",
+    smallest_colour: "blue",
     desc: "five 36x36 yellow triangles + two 16px-diameter blue circles"
   }
   @colours ~w(red green blue yellow)
@@ -263,13 +274,24 @@ defmodule MultimodalProbe do
   defp verify_image!(spec, path) do
     shapes = connected_shapes(path)
     largest = Enum.max_by(shapes, & &1.area)
-    measured = %{count: length(shapes), colour: colour_name(largest.colour)}
+    smallest = Enum.min_by(shapes, & &1.area)
 
-    if measured.count != spec.count or measured.colour != spec.colour do
+    measured = %{
+      count: length(shapes),
+      largest_colour: colour_name(largest.colour),
+      largest_shape: shape_name(largest),
+      smallest_colour: colour_name(smallest.colour)
+    }
+
+    graded = [:largest_colour, :largest_shape, :smallest_colour]
+
+    if measured.count != spec.count or Enum.any?(graded, &(measured[&1] != spec[&1])) do
       raise """
       image ground-truth verification FAILED for #{spec.file}:
-        intended : #{spec.count} shapes, largest #{spec.colour} (#{spec.desc})
-        measured : #{measured.count} shapes, largest #{measured.colour}
+        intended : #{spec.count} shapes, largest #{spec.largest_colour} #{spec.largest_shape}, \
+      smallest #{spec.smallest_colour} (#{spec.desc})
+        measured : #{measured.count} shapes, largest #{measured.largest_colour} \
+      #{measured.largest_shape}, smallest #{measured.smallest_colour}
       The probe would be meaningless; refusing to continue.
       """
     end
@@ -326,6 +348,27 @@ defmodule MultimodalProbe do
     end
   end
 
+  # A component's shape is derived from how much of its bounding box it fills,
+  # which the connected-components pass already gives us:
+  #
+  #   square   ~1.000  a filled box
+  #   circle   ~0.785  (pi/4, the most of its box a disc can cover)
+  #   triangle ~0.500
+  #
+  # Only these three shapes are used, and the thresholds sit in the wide gaps
+  # between the measured values (1.000, 0.782, 0.500, 0.765), so a 1px edge or
+  # antialiasing cannot move a shape across a boundary.
+  defp shape_name(%{w: w, h: h, area: area}) do
+    fill = area / (w * h)
+
+    cond do
+      fill > 0.9 -> "square"
+      fill > 0.65 -> "circle"
+      fill > 0.3 -> "triangle"
+      true -> "unclassified(fill=#{Float.round(fill, 3)})"
+    end
+  end
+
   defp run_convert!(args) do
     case System.cmd("convert", args, stderr_to_stdout: true) do
       {_out, 0} -> :ok
@@ -339,41 +382,71 @@ defmodule MultimodalProbe do
   # ---------------------------------------------------------------------------
 
   defp check_answer(nil, _spec) do
-    %{number_ok: false, colour_ok: false, correct: false, other_colours: [], note: "no text extracted"}
+    %{
+      largest_colour_ok: false,
+      largest_shape_ok: false,
+      smallest_colour_ok: false,
+      correct: false,
+      other_colours: [],
+      note: "no text extracted"
+    }
   end
 
   defp check_answer(text, spec) do
-    number_ok =
-      Regex.match?(~r/(?<!\d)#{spec.count}(?!\d)/, text) or
-        Enum.any?(number_words(spec.count), &Regex.match?(~r/\b#{&1}\b/i, text))
+    largest_colour_ok = colour_stated?(text, spec.largest_colour)
+    largest_shape_ok = shape_stated?(text, spec.largest_shape)
+    smallest_colour_ok = colour_stated?(text, spec.smallest_colour)
 
-    colour_ok = Regex.match?(~r/\b#{spec.colour}\b/i, text)
+    # Colours the answer named that the image does not have: a hedge ("green or
+    # yellow") or a misread colour shows up here even when the grade itself
+    # comes out right.
+    expected = [spec.largest_colour, spec.smallest_colour]
 
     other_colours =
-      Enum.filter(@colours, &(&1 != spec.colour and Regex.match?(~r/\b#{&1}\b/i, text)))
+      Enum.filter(@colours, &(&1 not in expected and colour_stated?(text, &1)))
 
     %{
-      number_ok: number_ok,
-      colour_ok: colour_ok,
-      correct: number_ok and colour_ok,
+      largest_colour_ok: largest_colour_ok,
+      largest_shape_ok: largest_shape_ok,
+      smallest_colour_ok: smallest_colour_ok,
+      correct: largest_colour_ok and largest_shape_ok and smallest_colour_ok,
       other_colours: other_colours,
       note: nil
     }
   end
 
-  defp number_words(4), do: ["four"]
-  defp number_words(7), do: ["seven"]
-  defp number_words(_), do: []
+  defp colour_stated?(text, colour), do: Regex.match?(~r/\b#{colour}\b/i, text)
+
+  # Same plural tolerance as `Nest.LLM.MultimodalProbe`: a model answers about a
+  # group as often as a single object ("the largest objects are yellow
+  # triangles").
+  defp shape_stated?(text, shape), do: Regex.match?(~r/\b#{shape}s?\b/i, text)
 
   defp checker_self_test do
     cases = [
-      {"There are 4 shapes and the largest is the green circle.", @image_a, true},
-      {"There are four shapes; the largest one is green.", @image_a, true},
-      {"There are 7 shapes and the largest is a yellow triangle.", @image_b, true},
-      {"There are seven shapes and the largest is yellow.", @image_b, true},
+      {"The largest object is a green circle, and the smallest objects are red.",
+       @image_a, true},
+      {"The largest objects are green circles, smallest red.", @image_a, true},
+      {"The largest object is a yellow triangle, and the smallest objects are blue.",
+       @image_b, true},
+      # A miscounting answer that is right about every graded fact: counting is
+      # not graded, so this must pass.
+      {"There are 9 shapes; the largest is a yellow triangle, smallest blue.", @image_b, true},
       {"I cannot see any image; please attach one.", @image_a, false},
-      {"There are 7 shapes and the largest is a yellow triangle.", @image_a, false},
-      {"There are 4 shapes and the largest is the green circle.", @image_b, false},
+      # Right shape and smallest colour, wrong colour for the largest object.
+      {"The largest object is a blue circle, and the smallest objects are red.", @image_a, false},
+      # Right colours, wrong shape for the largest object.
+      {"The largest object is a green square, and the smallest objects are red.", @image_a,
+       false},
+      # Right colour and shape, wrong colour for the smallest objects.
+      {"The largest object is a green circle, and the smallest objects are blue.", @image_a,
+       false},
+      # Image B's facts do not satisfy image A, and image A's do not satisfy
+      # image B: without both directions the differential proves nothing.
+      {"The largest object is a yellow triangle, and the smallest objects are blue.",
+       @image_a, false},
+      {"The largest object is a green circle, and the smallest objects are red.",
+       @image_b, false},
       {"", @image_a, false}
     ]
 
@@ -1049,7 +1122,7 @@ defmodule MultimodalProbe do
 
         [
           "  #{ev.spec.file}: #{ev.spec.desc}",
-          "    measured: #{ev.measured.count} shapes, largest = #{ev.measured.colour}",
+          "    measured: #{ev.measured.count} shapes, largest = #{ev.measured.largest_colour} #{ev.measured.largest_shape}, smallest = #{ev.measured.smallest_colour}",
           "    connected components (area >= 50, background excluded):",
           shape_lines,
           ""
@@ -1058,8 +1131,8 @@ defmodule MultimodalProbe do
       [
         "  Question asked about each image (identical text for both):",
         "    #{String.trim(@question)}",
-        "  Expected: image-a -> #{@image_a.count} shapes, largest #{@image_a.colour}",
-        "            image-b -> #{@image_b.count} shapes, largest #{@image_b.colour}",
+        "  Expected: image-a -> largest #{@image_a.largest_colour} #{@image_a.largest_shape}, smallest #{@image_a.smallest_colour} (#{@image_a.count} shapes, count not graded)",
+        "            image-b -> largest #{@image_b.largest_colour} #{@image_b.largest_shape}, smallest #{@image_b.smallest_colour} (#{@image_b.count} shapes, not graded)",
         ""
       ]
   end
@@ -1095,13 +1168,13 @@ defmodule MultimodalProbe do
       "    meta  : #{inspect(r.text_control.meta)}",
       "    note  : #{inspect(r.text_control.extract_error)}",
       "",
-      "  image-a (#{@image_a.count} shapes, largest #{@image_a.colour}): #{status_str(r.image_a)} (#{r.image_a.elapsed_ms} ms)",
-      "    number_ok=#{r.check_a.number_ok} colour_ok=#{r.check_a.colour_ok} correct=#{r.check_a.correct} other_colours=#{inspect(r.check_a.other_colours)}",
+      "  image-a (largest #{@image_a.largest_colour} #{@image_a.largest_shape}, smallest #{@image_a.smallest_colour}): #{status_str(r.image_a)} (#{r.image_a.elapsed_ms} ms)",
+      "    #{check_line(r.check_a)}",
       "    answer: #{inspect(r.image_a.text)}",
       "    meta  : #{inspect(r.image_a.meta)}",
       "",
-      "  image-b (#{@image_b.count} shapes, largest #{@image_b.colour}): #{status_str(r.image_b)} (#{r.image_b.elapsed_ms} ms)",
-      "    number_ok=#{r.check_b.number_ok} colour_ok=#{r.check_b.colour_ok} correct=#{r.check_b.correct} other_colours=#{inspect(r.check_b.other_colours)}",
+      "  image-b (largest #{@image_b.largest_colour} #{@image_b.largest_shape}, smallest #{@image_b.smallest_colour}): #{status_str(r.image_b)} (#{r.image_b.elapsed_ms} ms)",
+      "    #{check_line(r.check_b)}",
       "    answer: #{inspect(r.image_b.text)}",
       "    meta  : #{inspect(r.image_b.meta)}",
       "",
@@ -1109,6 +1182,16 @@ defmodule MultimodalProbe do
       "  VERDICT: #{String.upcase(to_string(r.verdict))} — #{r.reason}",
       ""
     ]
+  end
+
+  # One line per image: which of the three graded facts the answer got right,
+  # then any colour it named that the image does not have. A wrong grade is then
+  # readable from the report without re-reading the answer.
+  defp check_line(check) do
+    "largest_colour_ok=#{check.largest_colour_ok} " <>
+      "largest_shape_ok=#{check.largest_shape_ok} " <>
+      "smallest_colour_ok=#{check.smallest_colour_ok} " <>
+      "correct=#{check.correct} other_colours=#{inspect(check.other_colours)}"
   end
 
   defp summary_section(results) do

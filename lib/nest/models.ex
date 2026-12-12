@@ -40,7 +40,9 @@ defmodule Nest.Models do
   Every scan ends with **exactly one** terminal broadcast,
   `{:models_scan_complete, %{scan_id: id, models: payload}}`:
   emitted when the last pending provider answers, or when the
-  5000ms deadline fires with providers still pending. The scan
+  scan's deadline fires with providers still pending. That deadline is
+  `Nest.Models.ScanBudget`'s: the `/models` fetch budget, plus room for
+  the probes when the scan probes at all. The scan
   stays alive after the deadline so late answers still produce
   `models_updated` (one more, when the last of them lands), but no
   second completion is emitted. The deadline timer is cancelled when
@@ -88,10 +90,17 @@ defmodule Nest.Models do
   alias Nest.Models.Catalog
   alias Nest.Models.ContextLimits
   alias Nest.Models.MultiModal
+  alias Nest.Models.ScanBudget
 
   @type source :: Nest.LLM.Discover.source()
 
-  @default_deadline_ms 5_000
+  # How many models of one provider are probed at once. A probe is network
+  # bound and idle between its two requests, so a handful in flight turns a
+  # provider's probes from a serial ~11 s per model into roughly one model's
+  # latency. Four is deliberately modest: it bounds the burst a single rescan
+  # aims at a local inference server, which is where this matters most. The
+  # scan's *time* budget lives in `Nest.Models.ScanBudget`.
+  @probe_max_concurrency 4
 
   def start_link(_opts) do
     GenServer.start_link(__MODULE__, [], name: __MODULE__)
@@ -452,6 +461,7 @@ defmodule Nest.Models do
     providers = auto_providers(state.static_config)
     names = MapSet.new(providers, & &1.name)
     scan_id = System.unique_integer([:positive])
+    deadline = ScanBudget.deadline(providers)
 
     # Seed the accumulator with the previous auto-discovered entries
     # for the providers this scan will query, so the scan's broadcast
@@ -484,25 +494,25 @@ defmodule Nest.Models do
       parent = self()
 
       Task.Supervisor.start_child(Nest.Models.TaskSupervisor, fn ->
-        run_scan(parent, providers)
+        run_scan(parent, providers, deadline)
       end)
 
-      timer = Process.send_after(self(), :models_scan_deadline, @default_deadline_ms)
+      timer = Process.send_after(self(), :models_scan_deadline, ScanBudget.budget_ms(providers))
 
       %{state | scan: %{scan | timer: timer}}
     end
   end
 
-  defp run_scan(parent, providers) do
+  defp run_scan(parent, providers, deadline) do
     providers
-    |> Enum.map(&run_provider_query(&1, parent))
+    |> Enum.map(&run_provider_query(&1, parent, deadline))
     |> Enum.each(&Task.await(&1, :infinity))
   end
 
-  defp run_provider_query(provider, parent) do
+  defp run_provider_query(provider, parent, deadline) do
     Task.async(fn ->
       try do
-        {models, limits} = query_provider(provider)
+        {models, limits} = query_provider(provider, deadline)
         send(parent, {:models_provider_result, provider.name, models, limits})
       rescue
         e -> send(parent, {:models_provider_failed, provider.name, e})
@@ -581,34 +591,28 @@ defmodule Nest.Models do
     |> Enum.filter(& &1.auto_models)
   end
 
-  # Query a single provider with **one** `/models` request: the
-  # discovery pass extracts the model names, their context-limit
-  # source + value, and their multi-modal input support from the same
-  # body. Returns `{models_map, limits_map}` where `models_map` is keyed by
+  # Query a single provider: **one** `/models` request, then at most one probe
+  # per model whose modality that body left unknown.
+  #
+  # The discovery pass extracts the model names, their context-limit source +
+  # value, and their multi-modal input support from that one body. Returns
+  # `{models_map, limits_map}` where `models_map` is keyed by
   # `{provider_name, model_name}` — a model name alone is not an identity, and
   # two providers serving the same name must both survive the merge — and has
-  # `%DotConfig.Model{}` values (each model carrying what the provider said about
-  # multi-modal input), and `limits_map` has
+  # `%DotConfig.Model{}` values, and `limits_map` has
   # `%{provider_name => %{model_id => {source, limit}}}` shape.
   #
-  # Empty maps on failure (`ChatModel.list_models_with_metadata/1`
-  # swallows transport errors and returns `[]`).
+  # Empty maps on failure (`ChatModel.list_models_with_metadata/1` swallows
+  # transport errors and returns `[]`).
   #
-  # `Nest.Models.MultiModal.resolve/3` turns the body's answer into the
-  # three-valued vocabulary, probing the model when the body left it
-  # unknown and the provider opted in with `probe-multimodal`.
-  #
-  # Known defect: those probes run inline here, under this provider's Task,
-  # while the scan's 5 s `@default_deadline_ms` bounds only the *first*
-  # broadcast. Two 20 s probe requests per unknown model therefore outlive the
-  # deadline: a probed model stays `multi_modal: nil` in the payload until
-  # this query finishes and its late `models_updated` lands, and
-  # `{:models_scan_complete, _}` -- which re-enables the GUI's rescan button
-  # -- fires before the probes have answered. A correct fix needs a per-scan
-  # probe budget (a deadline the probe path itself honours); the deadline's
-  # current semantics are pre-existing and pinned by `test/nest/models_test.exs`.
-  # Documented in `Nest.LLM.MultimodalProbe`'s "Cost and latency".
-  defp query_provider(provider) do
+  # A model costs a probe only when the body published no modality *and* the
+  # provider opted in with `probe-multimodal` — the gate `MultiModal.resolve/4`
+  # applies; a definite metadata answer is free and kept as-is. Probes run
+  # concurrently (`@probe_max_concurrency`) and share the scan's one absolute
+  # `deadline`, so a provider's probing as a whole stops at the scan's budget.
+  # That is what lets completion mean what it says: by the time it fires, no
+  # probe for this scan is still outstanding.
+  defp query_provider(provider, deadline) do
     entries = ChatModel.list_models_with_metadata(provider)
 
     limits =
@@ -616,20 +620,80 @@ defmodule Nest.Models do
       |> Enum.reject(&is_nil(&1.source))
       |> Map.new(fn entry -> {entry.name, {entry.source, entry.limit}} end)
 
-    models =
-      entries
-      |> Enum.map(fn entry ->
-        {{provider.name, entry.name},
-         %DotConfig.Model{
-           name: entry.name,
-           provider_name: provider.name,
-           context_limit: nil,
-           multi_modal: MultiModal.resolve(provider, entry.name, entry.multi_modal),
-           thinking_levels: entry.thinking_levels
-         }}
-      end)
-      |> Map.new()
+    {Map.new(model_pairs(provider, entries, deadline)), %{provider.name => limits}}
+  end
 
-    {models, %{provider.name => limits}}
+  # One `{key, model}` pair per discovered entry, built concurrently.
+  #
+  # `async_stream_nolink`, not `async_stream`: the latter *links* its tasks to
+  # the caller, so an element that raises kills this provider's whole query. The
+  # `try/rescue` in `run_provider_query/3` cannot catch a link exit, so neither
+  # result message would ever be sent and the scan would sit out its budget and
+  # announce completion over the stale accumulator — the dishonest completion
+  # this scan's budget exists to prevent, by another route. Unlinked, the caller
+  # survives and the failure arrives as a value.
+  #
+  # `zip_input_on_exit: true` makes it recoverable: it pairs the failed element
+  # back with its exit reason, so the entry's name, provider and thinking levels
+  # survive a probe that died. `timeout: :infinity` is load-bearing — the 5 s
+  # default would cut a 25 s probe budget short, and the budget is enforced
+  # inside `MultiModal.probe/3`. There is no `on_timeout`: it cannot fire.
+  defp model_pairs(provider, entries, deadline) do
+    Task.Supervisor.async_stream_nolink(
+      Nest.Models.TaskSupervisor,
+      entries,
+      fn entry -> model_entry(provider, entry, deadline) end,
+      max_concurrency: @probe_max_concurrency,
+      timeout: :infinity,
+      ordered: false,
+      zip_input_on_exit: true
+    )
+    |> Enum.flat_map(fn
+      {:ok, pair} -> [pair]
+      {:exit, {entry, reason}} -> [crashed_pair(provider, entry, reason)]
+    end)
+  end
+
+  # One `{key, model}` pair, resolving its modality through the one
+  # implementation of that rule (`MultiModal.resolve/4`). A probe that settles
+  # on nothing maps to `nil` ("nothing declares this"), never to a text-only
+  # claim.
+  defp model_entry(provider, entry, deadline) do
+    probe = fn p, n -> MultiModal.probe(p, n, deadline) end
+
+    model_pair(
+      provider,
+      entry,
+      MultiModal.resolve(provider, entry.name, entry.multi_modal, probe)
+    )
+  end
+
+  # A probe that dies must cost this provider one model's *modality* — not the
+  # model, not the provider's list. The `/models` body already answered for the
+  # name, the limit and the thinking levels, so the pair is rebuilt from the
+  # entry with `multi_modal: nil` ("nothing declares this") rather than dropped.
+  #
+  # Logged here, and nowhere else: `bounded/2` contains a probe that raises
+  # inside its own task and reports it as `:unknown`, which is the expected
+  # budget path and is silent. This clause is the other case — something raised
+  # outside that containment, which is a bug — so it is the only place that can
+  # report it.
+  defp crashed_pair(provider, entry, reason) do
+    Logger.warning(
+      "Model scan: the probe for #{entry.name} crashed: #{MultiModal.describe_crash(reason)}"
+    )
+
+    model_pair(provider, entry, nil)
+  end
+
+  defp model_pair(provider, entry, multi_modal) do
+    {{provider.name, entry.name},
+     %DotConfig.Model{
+       name: entry.name,
+       provider_name: provider.name,
+       context_limit: nil,
+       multi_modal: multi_modal,
+       thinking_levels: entry.thinking_levels
+     }}
   end
 end
