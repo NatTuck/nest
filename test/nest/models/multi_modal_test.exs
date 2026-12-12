@@ -10,10 +10,12 @@ defmodule Nest.Models.MultiModalTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
   import Mimic
 
   alias Nest.DotConfig
   alias Nest.LLM.MultimodalCache
+  alias Nest.LLM.MultimodalProbe
   alias Nest.Models.MultiModal
 
   setup :verify_on_exit!
@@ -33,11 +35,12 @@ defmodule Nest.Models.MultiModalTest do
   @image %{"input" => ["image"]}
   @text_only %{"input" => []}
 
-  # Exactly right for the probe's image A and image B respectively, and
-  # different from each other. The ground truth is documented in
-  # `Nest.LLM.MultimodalProbe`, and the probe's own tests pin the payloads.
-  @answer_a "There are 4 shapes and the largest is the green circle."
-  @answer_b "There are 7 shapes and the largest is a yellow triangle."
+  # Exactly right about all three graded facts for the probe's image A and
+  # image B respectively, and different from each other. The ground truth is
+  # documented in `Nest.LLM.MultimodalProbe`, and the probe's own tests pin
+  # the payloads.
+  @answer_a "The largest object is a green circle, and the smallest objects are red."
+  @answer_b "The largest object is a yellow triangle, and the smallest objects are blue."
 
   # A provider configured well enough for the probe to build a request: a
   # base URL it can speak, an OpenAI protocol, a literal key, and the opt-in.
@@ -140,6 +143,29 @@ defmodule Nest.Models.MultiModalTest do
 
       assert MultiModal.resolve(opted_in(), "cached-image", nil) == @image
       assert MultiModal.resolve(opted_in(), "cached-text", nil) == @text_only
+    end
+  end
+
+  describe "probe/3 (a verdict bounded by the scan's deadline)" do
+    test "a probe that exits for a reason that is not a raise is unknown, and says so" do
+      # `bounded/2` reports the two ways of ending early differently: running
+      # out of budget is the expected path and is silent, while a task that
+      # *died* is a bug and warns. `describe_crash/1` has a clause per shape of
+      # reason, and the rest of the suite only ever produces the raise shape
+      # (`{exception, stacktrace}`) — so this pins the other one: a bare exit
+      # reason, which is inspected rather than unwrapped, and the wording that
+      # clause produces.
+      stub(MultimodalProbe, :probe, fn _provider, _name -> exit(:boom) end)
+
+      deadline = System.monotonic_time(:millisecond) + 1_000
+
+      {verdict, log} = with_log(fn -> MultiModal.probe(opted_in(), "m", deadline) end)
+
+      assert verdict == :unknown
+
+      # Inclusion only: `capture_log` is not process-scoped, so an absence
+      # assertion here could be tripped by any other test's output.
+      assert log =~ "Model probe crashed: :boom"
     end
   end
 

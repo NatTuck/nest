@@ -329,6 +329,30 @@ defmodule Nest.LLM.Discover do
 
   def model_id(_), do: nil
 
+  @doc """
+  Whether a `/models` entry is an **alias** rather than a model of its own.
+
+  Measured: Olla-shaped discovery lists a `default-model` entry alongside the
+  real models, flagged `"alias": true`. An alias is a second name for a model
+  that is already in the list, so listing it duplicates that model in the
+  catalog and — on a provider with `probe-multimodal` — spends a whole probe
+  (two image requests) re-asking a question about a model already probed.
+  So it is dropped before either cache is built.
+
+  Only a literal `true` counts. A missing flag is the ordinary case (every
+  model is its own model), and a non-boolean value is not a claim we can read,
+  so both stay models rather than silently vanishing from the catalog.
+
+  There is deliberately no "keep the alias if it is the only entry" guard. A
+  listing whose only entries are aliases means the provider serves no models of
+  its own, and dropping them leaves it with none — which is the truth, and is
+  what the catalog should say. Keeping the alias would list a model under a
+  name the provider does not serve.
+  """
+  @spec alias?(map() | nil) :: boolean()
+  def alias?(%{"alias" => true}), do: true
+  def alias?(_model), do: false
+
   # Private helpers — internal to the probe path. Body parsing
   # tolerates OpenAI's `{"data": [...]}` and the alternate
   # `{"models": [...]}` (Ollama) and bare-list bodies.

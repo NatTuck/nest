@@ -13,14 +13,21 @@ defmodule Nest.Models.MultiModal do
     * **unknown** — `nil`: the provider publishes no modality field we
       recognize.
 
-  `resolve/3` derives that value for one discovered model.
-  `Nest.LLM.Discover` reads the provider's `/models` body; a definite
-  answer from it is always kept. Only when the body says nothing *and*
-  the provider opted in with `probe-multimodal = true` is the model
-  handed to `Nest.LLM.MultimodalProbe`, whose three-valued answer maps
-  onto the same vocabulary. That probe is the expensive one — a request
-  per model — so its answer is kept in `Nest.LLM.MultimodalCache` and
-  reused until it expires or the provider's endpoint changes.
+  `resolve/4` derives that value for one discovered model, and it is the one
+  implementation of the gate: `Nest.LLM.Discover` reads the provider's
+  `/models` body; a definite answer from it is always kept. Only when the body
+  says nothing *and* the provider opted in with `probe-multimodal = true` is
+  the model handed to `Nest.LLM.MultimodalProbe`, whose three-valued answer
+  maps onto the same vocabulary. That probe is the expensive one — a request
+  per model — so its answer is kept in `Nest.LLM.MultimodalCache` and reused
+  until it expires or the provider's endpoint changes.
+
+  The probe itself is a *parameter* of `resolve/4` rather than something this
+  module reaches for, because a scan has to bound it: every probe of a scan
+  shares one absolute deadline (`probe/3`), and the scan passes that bounded
+  probe in. `resolve/3` is the same gate with the plain cached probe; it is the
+  seam the tests drive the gate through, and production goes through
+  `resolve/4`.
 
   `effective/2` picks between a static `multi-modal` and the
   discovered value for the merged catalog entry: static config is
@@ -35,6 +42,8 @@ defmodule Nest.Models.MultiModal do
   to the agent.
   """
 
+  require Logger
+
   alias Nest.DotConfig.Provider
   alias Nest.LLM.MultimodalCache
   alias Nest.LLM.MultimodalProbe
@@ -43,32 +52,69 @@ defmodule Nest.Models.MultiModal do
   @text_only %{"input" => []}
 
   @doc """
-  The multi-modal vocabulary for `name` as discovered from `provider`.
+  The multi-modal vocabulary for `name` as discovered from `provider`, with the
+  plain cached probe and no deadline.
 
   `detected` is what the provider's `/models` body said: `nil` when it
   published no recognized modality field. The probe runs only for a
   provider with `probe_multimodal: true` and only while `detected` is
   `nil`.
+
+  Production does not call this. A scan needs a *bounded* probe, so
+  `Nest.Models` calls `resolve/4` with `probe/3`'s deadline-bound one. This is
+  the same gate with no deadline attached, and it is the seam the tests drive
+  that gate through without an HTTP call.
   """
   @spec resolve(Provider.t(), String.t(), map() | nil) :: map() | nil
   def resolve(%Provider{} = provider, name, detected),
     do: resolve(provider, name, detected, &cached_probe/2)
+
+  @typedoc """
+  An absolute deadline on the monotonic clock (`System.monotonic_time/1`
+  milliseconds), or `:infinity` for "no bound".
+
+  A scan hands every probe the same instant, so a provider's probing as a
+  whole stops at the scan's budget rather than each probe getting a fresh
+  full allowance.
+  """
+  @type deadline() :: integer() | :infinity
+
+  @doc """
+  The probe verdict for `name` on `provider`, bounded by `deadline`.
+
+  A cached verdict answers for free. A miss probes and stores a definite
+  answer. `:unknown` is not a finding and is deliberately not stored, so a
+  provider that is momentarily unreachable is probed again next scan instead
+  of staying unknown for a week.
+
+  The deadline is enforced here rather than by shortening the probe's own
+  HTTP timeouts: a probe is up to *two* requests, and both have to be inside
+  the budget, so the whole probe runs in a task that is killed when the
+  budget is gone. A probe with no budget left is never started at all — the
+  point of the budget is that a scan's completion is truthful, and a request
+  fired with no time to answer can only produce `:unknown` after the fact.
+  """
+  @spec probe(Provider.t(), String.t(), deadline()) :: :positive | :negative | :unknown
+  def probe(%Provider{} = provider, name, deadline) when is_binary(name),
+    do: cached_probe(provider, name, deadline)
 
   # A cached verdict answers for free; a miss falls through to the real
   # probe and remembers what it settles on. `:unknown` is not a finding
   # and is deliberately not stored (`MultimodalCache.put/3` ignores it),
   # so a provider that is momentarily unreachable is probed again next
   # scan instead of staying unknown for a week.
-  defp cached_probe(provider, name) do
+  defp cached_probe(provider, name), do: cached_probe(provider, name, :infinity)
+
+  defp cached_probe(provider, name, deadline) do
     case MultimodalCache.get(provider, name) do
       :positive -> :positive
       :negative -> :negative
-      nil -> probe_and_cache(provider, name)
+      nil -> probe_and_cache(provider, name, deadline)
     end
   end
 
-  defp probe_and_cache(provider, name) do
-    case MultimodalProbe.probe(provider, name) do
+  defp probe_and_cache(provider, name, deadline) do
+    case probe_within(provider, name, deadline) do
       :unknown ->
         :unknown
 
@@ -78,10 +124,64 @@ defmodule Nest.Models.MultiModal do
     end
   end
 
+  defp probe_within(provider, name, :infinity), do: MultimodalProbe.probe(provider, name)
+
+  defp probe_within(provider, name, deadline) do
+    case remaining_ms(deadline) do
+      0 -> :unknown
+      remaining -> bounded(fn -> MultimodalProbe.probe(provider, name) end, remaining)
+    end
+  end
+
+  defp remaining_ms(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
+
+  # Run `fun` for at most `remaining_ms`.
+  #
+  # `async_nolink` on purpose: a *linked* task would kill this caller when it
+  # dies abnormally, and a link's exit cannot be rescued. `MultimodalProbe`
+  # documents that it never raises, but a provider's whole model list must not
+  # rest on that: unlinked, a probe that dies abnormally costs exactly one
+  # model's verdict.
+  #
+  # The two ways to end early are deliberately not the same outcome. Running
+  # out of budget is the expected path — the scan asked for a bound and got
+  # it — so it is silent. A task that *died* is a bug, and it warns.
+  defp bounded(fun, remaining_ms) do
+    task = Task.Supervisor.async_nolink(Nest.Models.TaskSupervisor, fun)
+
+    case Task.yield(task, remaining_ms) do
+      {:ok, verdict} ->
+        verdict
+
+      {:exit, reason} ->
+        Logger.warning("Model probe crashed: #{describe_crash(reason)}")
+        :unknown
+
+      nil ->
+        Task.shutdown(task, :brutal_kill)
+        :unknown
+    end
+  end
+
+  @doc false
+  # The human part of a task exit reason: `{exception, stacktrace}` for a
+  # raise. A one-line warning should carry the exception's message, not a
+  # whole stacktrace; anything else (an exit reason, a throw) is inspected.
+  #
+  # Shared by this module's `bounded/2` and by `Nest.Models`, which reports the
+  # crashes `bounded/2` cannot contain. One wording, so one event cannot be
+  # described two ways.
+  @spec describe_crash(term()) :: String.t()
+  def describe_crash({%{__exception__: true} = error, _stacktrace}),
+    do: Exception.message(error)
+
+  def describe_crash(reason), do: inspect(reason)
+
   @doc false
   # The probe seam: probing costs a request per model, and its gate is
-  # worth testing without the real HTTP call, so the two-argument probe
-  # is passed in. `resolve/3` is the only caller in production code.
+  # worth testing without the real HTTP call, so the probe is passed in. This
+  # is the one implementation of the gate; `resolve/3` supplies the cached
+  # probe, and a scan supplies its own deadline-bounded one (`probe/3`).
   @spec resolve(Provider.t(), String.t(), map() | nil, (Provider.t(), String.t() ->
                                                           :positive | :negative | :unknown)) ::
           map() | nil

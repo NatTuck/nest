@@ -551,6 +551,10 @@ defmodule Nest.ChatModel do
   # and Ollama-shaped (`{"models": [...]}`) bodies, plus a bare
   # list. Each entry is the raw map that `extract_limit_from_model`
   # will inspect.
+  #
+  # Aliases are dropped here, at the single funnel both per-model caches are
+  # built from, so a `"alias": true` entry cannot reach the catalog or spend a
+  # probe. See `Nest.LLM.Discover.alias?/1`.
   defp extract_model_entries(body) do
     case body do
       %{"data" => data} when is_list(data) -> data
@@ -558,6 +562,7 @@ defmodule Nest.ChatModel do
       list when is_list(list) -> list
       _ -> []
     end
+    |> Enum.reject(&Discover.alias?/1)
   end
 
   # Extract model names from a /models response using the same

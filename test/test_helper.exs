@@ -24,6 +24,7 @@ mimic_modules = [
   {Nest.LLM.MockClient, []},
   {Nest.LLM.AnthropicClient, []},
   {Nest.LLM.MultimodalCache, []},
+  {Nest.LLM.MultimodalProbe, []},
   {Nest.Models, []},
   {Nest.Persistence, []},
   {Nest.Vocations, []},

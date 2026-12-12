@@ -10,9 +10,9 @@ defmodule Nest.LLM.MultimodalProbeTest do
   The two image payloads are checked against the sha256 of the files they were
   generated from, so the ground truth recorded in the module's comment cannot
   drift away from the bytes on the wire. What the test cannot re-derive is the
-  ground truth itself (4 shapes / largest green, 7 shapes / largest yellow):
-  that was measured from the rendered pixels with ImageMagick's connected
-  components, and is documented in the module.
+  ground truth itself (A: largest green circle / smallest red; B: largest
+  yellow triangle / smallest blue): that was measured from the rendered pixels
+  with ImageMagick's connected components, and is documented in the module.
   """
   use ExUnit.Case, async: true
 
@@ -27,9 +27,10 @@ defmodule Nest.LLM.MultimodalProbeTest do
   @sha_a "33fe06145c3fe220eaffa5ab526fbc7559dd9e1f4167388ac68206dac647f7f1"
   @sha_b "7ea8e4293860703618f5a6c1377b2fae385395a86ab53fdab131c57f7399a169"
 
-  # Exactly right for each image, and different from each other.
-  @answer_a "There are 4 shapes and the largest is the green circle."
-  @answer_b "There are 7 shapes and the largest is a yellow triangle."
+  # Exactly right about all three graded facts for its image, and different
+  # from the other image's answer.
+  @answer_a "The largest object is a green circle, and the smallest objects are red."
+  @answer_b "The largest object is a yellow triangle, and the smallest objects are blue."
 
   # The measured real-world rejection: OpenRouter returns this when none of the
   # endpoints behind a model accept image input.
@@ -147,8 +148,8 @@ defmodule Nest.LLM.MultimodalProbeTest do
                } = opts[:json]
 
         assert text_part["type"] == "text"
-        assert text_part["text"] =~ "How many shapes"
-        assert text_part["text"] =~ "colour is the largest shape"
+        assert text_part["text"] =~ "What colour and shape is the largest object"
+        assert text_part["text"] =~ "what colour are the smallest objects"
         assert image_part["type"] == "image_url"
         assert image_part["image_url"]["url"] =~ ~r/\Adata:image\/png;base64,[A-Za-z0-9+\/=]+\z/
 
@@ -190,7 +191,7 @@ defmodule Nest.LLM.MultimodalProbeTest do
         assert image_part["source"]["type"] == "base64"
         assert image_part["source"]["media_type"] == "image/png"
         assert text_part["type"] == "text"
-        assert text_part["text"] =~ "colour is the largest shape"
+        assert text_part["text"] =~ "what colour are the smallest objects"
 
         # The provider's own timeout wins when it is the shorter one.
         assert opts[:receive_timeout] == 5_000
@@ -340,38 +341,62 @@ defmodule Nest.LLM.MultimodalProbeTest do
   end
 
   describe "the answer checker" do
-    test "rejects an answer that is right in only one of the two facts" do
-      # Image A with the right colour but the wrong count: if the count were
-      # not checked, this pair (B is answered correctly) would be a :positive.
-      stub_answers(%{
-        a: ok(openai_answer("There are 5 shapes and the largest is green.")),
-        b: ok(openai_answer(@answer_b))
-      })
+    test "rejects an answer that gets only some of the graded facts right" do
+      # Every one of these answers is right about two of image A's three facts,
+      # so with B answered correctly each would be a `:positive` if the third
+      # fact were not graded. Each names the wrong one instead.
+      wrong_facts = [
+        # Right colour and shape, wrong colour for the smallest objects.
+        "The largest object is a green circle, and the smallest objects are blue.",
+        # Right colours, wrong shape for the largest object.
+        "The largest object is a green square, and the smallest objects are red.",
+        # Right shape and smallest colour, wrong colour for the largest object.
+        "The largest object is a blue circle, and the smallest objects are red."
+      ]
 
-      assert MultimodalProbe.probe(provider(), "m") == :unknown
+      for answer <- wrong_facts do
+        stub_answers(%{a: ok(openai_answer(answer)), b: ok(openai_answer(@answer_b))})
 
-      # ... and the mirror image: right count, wrong colour.
-      stub_answers(%{
-        a: ok(openai_answer("There are 4 shapes and the largest is blue.")),
-        b: ok(openai_answer(@answer_b))
-      })
-
-      assert MultimodalProbe.probe(provider(), "m") == :unknown
+        assert MultimodalProbe.probe(provider(), "m") == :unknown,
+               "expected :unknown for #{inspect(answer)}"
+      end
     end
 
-    test "accepts a count written as a word" do
+    test "a correct answer that miscounts the objects is still :positive" do
+      # The measured false negative this probe was rewritten for: the model
+      # enumerated image B's objects correctly -- five yellow triangles and two
+      # blue circles, right colours and positions -- but said "9 shapes".
+      # Counting is arithmetic, not perception, so it is not graded and the
+      # pair is a `:positive`. The count is deliberately wrong on both images.
+      miscounted_a = "There are 5 shapes; the largest is a green circle, smallest red."
+      miscounted_b = "There are 9 shapes; the largest is a yellow triangle, smallest blue."
+
       stub_answers(%{
-        a: ok(openai_answer("There are four shapes; the largest one is green.")),
-        b: ok(openai_answer("There are seven shapes and the largest is yellow."))
+        a: ok(openai_answer(miscounted_a)),
+        b: ok(openai_answer(miscounted_b))
+      })
+
+      assert MultimodalProbe.probe(provider(), "miscounting-model") == :positive
+    end
+
+    test "accepts the plural form of the largest shape" do
+      # A measured real answer: the model talks about a group, so the shape word
+      # carries a plural ending. Grading it as wrong would lose a model that
+      # plainly saw the image.
+      stub_answers(%{
+        a: ok(openai_answer("The largest objects are green circles, smallest red.")),
+        b: ok(openai_answer("The largest objects are yellow triangles, smallest blue."))
       })
 
       assert MultimodalProbe.probe(provider(), "m") == :positive
     end
 
     test "an identical answer to both images is not perception" do
-      # Names both counts and both colours, so it passes the checker for either
-      # image -- but it cannot be an answer to two different pictures.
-      hedge = "I count 4 or 7 shapes; the largest might be green or yellow."
+      # Names every fact of both images, so it passes the checker for either
+      # one -- but it cannot be an answer to two different pictures.
+      hedge =
+        "The largest might be a green circle or a yellow triangle, " <>
+          "and the smallest might be red or blue."
 
       stub_answers(%{a: ok(openai_answer(hedge)), b: ok(openai_answer(hedge))})
 
