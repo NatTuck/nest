@@ -179,14 +179,17 @@ defmodule Nest.Models.ProbeScanTest do
   end
 
   describe "the probe deadline's margin before the scan deadline" do
-    # A tiny budget so the whole window elapses in a quarter of a second
-    # instead of half a minute. The scan's own timer is `fetch + budget`
-    # (450 ms); the probes are given `fetch + budget - slack` (250 ms). The gap
-    # between the two is the margin whose absence this test pins.
+    # A tiny budget so the window elapses in about 150 ms instead of half a
+    # minute: the scan's own timer is `fetch + probe` (260 ms), and the probes
+    # are given `fetch + probe - slack` (140 ms).
+    #
+    # These are VM-wide mutations of the application environment. That is safe
+    # here only because this module is `async: false`, so no other test can
+    # observe them; `on_exit` puts the production values back.
     setup do
-      Application.put_env(:nest, :models_fetch_deadline_ms, 50)
-      Application.put_env(:nest, :models_probe_budget_ms, 400)
-      Application.put_env(:nest, :models_probe_slack_ms, 200)
+      Application.put_env(:nest, :models_fetch_deadline_ms, 20)
+      Application.put_env(:nest, :models_probe_budget_ms, 240)
+      Application.put_env(:nest, :models_probe_slack_ms, 120)
 
       on_exit(fn ->
         Application.delete_env(:nest, :models_fetch_deadline_ms)
@@ -195,17 +198,16 @@ defmodule Nest.Models.ProbeScanTest do
       end)
     end
 
-    test "a probe cut off by the margin is reported, not raced against the scan timer" do
+    test "the probe deadline precedes the scan deadline, so a probe cut off there is reported" do
       install_provider(listing(["m1"]))
 
-      # The probe's two requests park 150 ms each, so it cannot settle before
-      # 300 ms: *past* the probes' 250 ms window but comfortably *inside* the
-      # scan's own 450 ms timer. That is exactly the band the margin exists
-      # for. Without it the probe deadline equals the scan deadline, this probe
-      # answers at 300 ms, and the model comes back `:positive` — so
+      # The probe's two requests park 100 ms each, so it cannot settle before
+      # 200 ms: *past* the probes' 140 ms window but comfortably *inside* the
+      # scan's own 260 ms timer. That is the band the margin exists for. With
+      # the margin gone the probe deadline equals the scan deadline, this probe
+      # answers at ~200 ms, and the model comes back `:positive` — so
       # `multi_modal == nil` below is a real discriminator, not a timing
-      # measurement: the 150 ms is a floor the stub cannot answer under, not an
-      # estimate of how long it takes.
+      # measurement: the 100 ms is a floor the stub cannot answer under.
       #
       # Both requests answer *correctly* (A first, then B) so the only thing
       # that can make this model unknown is the deadline: a wrong answer here
@@ -221,14 +223,14 @@ defmodule Nest.Models.ProbeScanTest do
         receive do
           :never -> :unreachable
         after
-          150 -> openai_answer(answer)
+          100 -> openai_answer(answer)
         end
       end)
 
       Phoenix.PubSub.subscribe(Nest.PubSub, "models")
       scan_id = Models.rescan()
 
-      assert_receive {:models_scan_complete, %{scan_id: ^scan_id, models: models}}, 2_000
+      assert_receive {:models_scan_complete, %{scan_id: ^scan_id, models: models}}, 1_000
 
       model = Enum.find(models, &(&1["name"] == "m1" and &1["provider"] == @provider_name))
 
@@ -305,6 +307,84 @@ defmodule Nest.Models.ProbeScanTest do
       assert model_named("m1")["multi_modal"] == nil
 
       assert log =~ "Model probe crashed"
+    end
+
+    test "a probe that raises costs one model's modality, not the provider's list" do
+      install_provider(listing(["m1", "m2"]))
+
+      # A raise from *inside* `model_entry/3`, here from the cache read that
+      # `MultiModal.probe/3` does before it starts a probe. That placement is
+      # deliberate: `bounded/2` contains a probe that raises inside its own
+      # task, so a raise from the probe itself would never reach this layer.
+      # This one does — it is the same class of failure as an unbounded probe
+      # (`:infinity`) or a corrupted cache file, and it is what the outer
+      # containment exists for: the element runs in an `async_stream_nolink`
+      # task, so the caller survives, `zip_input_on_exit` pairs the entry back
+      # with the crash, and the pair is rebuilt from the `/models` body's own
+      # answer for the name and the thinking levels.
+      #
+      # The sibling is a cache *hit*, so it needs no request and the two models
+      # differ only in which one crashed. Under a *linked* `Task.async_stream/3`
+      # this test cannot pass: the link kills the provider's whole query, no
+      # result is ever sent, and the scan announces completion over the stale
+      # seeded accumulator with both models missing — which is what it did
+      # before.
+      stub(MultimodalCache, :get, fn
+        _provider, "m1" -> raise "probe exploded"
+        _provider, _name -> :positive
+      end)
+
+      # Neither model reaches the network: one crashed and one was cached. A
+      # crash that turned into a retry would show up here.
+      Mimic.reject(Req, :post, 2)
+
+      # The warning is logged before this scan can report its result, so it is
+      # guaranteed to be inside the capture. Presence only: `capture_log` is not
+      # process-scoped, and `async_stream_nolink` also logs the task's own crash
+      # report, so an absence assertion here could be tripped by any other
+      # test's output.
+      log = capture_log(fn -> ModelsTestHelpers.await_models_refresh() end)
+
+      assert model_named("m1"), "a raising probe dropped the model itself"
+      assert model_named("m2"), "a raising probe dropped its sibling"
+      assert model_named("m1")["multi_modal"] == nil
+      assert model_named("m2")["multi_modal"] == %{"input" => ["image"]}
+
+      assert log =~ "the probe for m1 crashed"
+    end
+  end
+
+  describe "a provider that refuses image input" do
+    test "the model is catalogued text-only, not unknown" do
+      install_provider(listing(["m1"]))
+
+      # The measured rejection: a gateway with no image-capable endpoint for
+      # this model answers 404 with this body. The probe reads it as
+      # `:negative` — a *finding*, unlike a transport error — which is the
+      # text-only half of the vocabulary. Nothing else in the suite drives that
+      # value through a scan into the catalog.
+      #
+      # One request, not two: the probe stops at the first response that is not
+      # a usable answer.
+      Mimic.expect(Req, :post, 1, fn _url, _opts ->
+        {:ok,
+         %{
+           status: 404,
+           body: %{
+             "error" => %{
+               "message" => "No endpoints found that support image input",
+               "code" => 404
+             }
+           }
+         }}
+      end)
+
+      ModelsTestHelpers.await_models_refresh()
+
+      model = model_named("m1")
+
+      assert model, "a rejected probe dropped the model itself"
+      assert model["multi_modal"] == %{"input" => []}
     end
   end
 

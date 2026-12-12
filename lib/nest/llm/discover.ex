@@ -342,6 +342,12 @@ defmodule Nest.LLM.Discover do
   Only a literal `true` counts. A missing flag is the ordinary case (every
   model is its own model), and a non-boolean value is not a claim we can read,
   so both stay models rather than silently vanishing from the catalog.
+
+  There is deliberately no "keep the alias if it is the only entry" guard. A
+  listing whose only entries are aliases means the provider serves no models of
+  its own, and dropping them leaves it with none — which is the truth, and is
+  what the catalog should say. Keeping the alias would list a model under a
+  name the provider does not serve.
   """
   @spec alias?(map() | nil) :: boolean()
   def alias?(%{"alias" => true}), do: true

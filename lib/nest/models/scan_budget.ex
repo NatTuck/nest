@@ -74,15 +74,15 @@ defmodule Nest.Models.ScanBudget do
     end
   end
 
-  @doc """
-  Whether any of `providers` opted into multi-modal probing.
-  """
-  @spec probes?([Provider.t()]) :: boolean()
-  def probes?(providers), do: Enum.any?(providers, & &1.probe_multimodal)
+  # Whether any of `providers` opted into multi-modal probing. Private: the
+  # three public functions are the whole surface, and each of them already
+  # answers the question it needs.
+  defp probes?(providers), do: Enum.any?(providers, & &1.probe_multimodal)
 
-  # The slack is clamped to half the budget, so a deliberately small budget (a
-  # test's few hundred milliseconds) cannot push the probe deadline back before
-  # the scan even started.
+  # The slack is clamped to half the *probe allowance* (`probe_ms/0`, not the
+  # whole budget), so a deliberately small probe budget — a test's few hundred
+  # milliseconds — cannot push the probe deadline back before the scan even
+  # started.
   defp slack_ms, do: min(slack(), div(probe_ms(), 2))
 
   # The budget numbers are read through here so a test can shrink them to

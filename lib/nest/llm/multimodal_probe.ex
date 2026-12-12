@@ -135,7 +135,7 @@ defmodule Nest.LLM.MultimodalProbe do
   # `~r/\bvision\b/i` is the loosest of those and would also match a *model
   # name* quoted back in an error body (`The model "vision-xl" does not
   # exist`), which would read as a false `:negative`. That is unreachable in
-  # production: `Nest.Models.MultiModal.resolve/3` probes only a model the
+  # production: `Nest.Models.MultiModal.resolve/4` probes only a model the
   # provider's own `/models` listing just returned, so the probe never asks
   # for a name the provider did not offer. It stays because a provider that
   # rejects image input often says nothing but `vision`.

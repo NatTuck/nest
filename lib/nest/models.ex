@@ -40,7 +40,9 @@ defmodule Nest.Models do
   Every scan ends with **exactly one** terminal broadcast,
   `{:models_scan_complete, %{scan_id: id, models: payload}}`:
   emitted when the last pending provider answers, or when the
-  5000ms deadline fires with providers still pending. The scan
+  scan's deadline fires with providers still pending. That deadline is
+  `Nest.Models.ScanBudget`'s: the `/models` fetch budget, plus room for
+  the probes when the scan probes at all. The scan
   stays alive after the deadline so late answers still produce
   `models_updated` (one more, when the last of them lands), but no
   second completion is emitted. The deadline timer is cancelled when
@@ -604,14 +606,12 @@ defmodule Nest.Models do
   # transport errors and returns `[]`).
   #
   # A model costs a probe only when the body published no modality *and* the
-  # provider opted in with `probe-multimodal` (`MultiModal.probe_needed?/2`):
-  # a definite metadata answer is free and is kept as-is. Probes run
-  # concurrently (`@probe_max_concurrency`) because each one is network bound
-  # and idle between its two requests, and every one of them shares the scan's
-  # single absolute `deadline`, so this provider's probing as a whole stops at
-  # the scan's budget rather than each probe getting a fresh allowance. That is
-  # what lets the scan's completion event mean what it says: by the time it
-  # fires, no probe for this scan is still outstanding.
+  # provider opted in with `probe-multimodal` — the gate `MultiModal.resolve/4`
+  # applies; a definite metadata answer is free and kept as-is. Probes run
+  # concurrently (`@probe_max_concurrency`) and share the scan's one absolute
+  # `deadline`, so a provider's probing as a whole stops at the scan's budget.
+  # That is what lets completion mean what it says: by the time it fires, no
+  # probe for this scan is still outstanding.
   defp query_provider(provider, deadline) do
     entries = ChatModel.list_models_with_metadata(provider)
 
@@ -620,38 +620,73 @@ defmodule Nest.Models do
       |> Enum.reject(&is_nil(&1.source))
       |> Map.new(fn entry -> {entry.name, {entry.source, entry.limit}} end)
 
-    models =
-      entries
-      |> Task.async_stream(
-        fn entry -> model_entry(provider, entry, deadline) end,
-        max_concurrency: @probe_max_concurrency,
-        # The budget is enforced inside `MultiModal.probe/3` (it kills the
-        # probe task at the deadline), so a second timeout here would only
-        # race it. `:kill_task` still covers a probe that wedges with no
-        # deadline to honour.
-        on_timeout: :kill_task,
-        timeout: :infinity,
-        ordered: false
-      )
-      |> Enum.flat_map(&model_entries/1)
-      |> Map.new()
-
-    {models, %{provider.name => limits}}
+    {Map.new(model_pairs(provider, entries, deadline)), %{provider.name => limits}}
   end
 
-  # One `{key, model}` pair, probing only when the body left the modality
-  # unknown. A probe that settles on nothing maps to `nil` ("nothing declares
-  # this"), never to a text-only claim.
-  defp model_entry(provider, entry, deadline) do
-    multi_modal =
-      if MultiModal.probe_needed?(provider, entry) do
-        provider
-        |> MultiModal.probe(entry.name, deadline)
-        |> MultiModal.vocabulary()
-      else
-        entry.multi_modal
-      end
+  # One `{key, model}` pair per discovered entry, built concurrently.
+  #
+  # `async_stream_nolink`, not `async_stream`: the latter *links* its tasks to
+  # the caller, so an element that raises kills this provider's whole query. The
+  # `try/rescue` in `run_provider_query/3` cannot catch a link exit, so neither
+  # result message would ever be sent and the scan would sit out its budget and
+  # announce completion over the stale accumulator — the dishonest completion
+  # this scan's budget exists to prevent, by another route. Unlinked, the caller
+  # survives and the failure arrives as a value.
+  #
+  # `zip_input_on_exit: true` makes it recoverable: it pairs the failed element
+  # back with its exit reason, so the entry's name, provider and thinking levels
+  # survive a probe that died. `timeout: :infinity` is load-bearing — the 5 s
+  # default would cut a 25 s probe budget short, and the budget is enforced
+  # inside `MultiModal.probe/3`. There is no `on_timeout`: it cannot fire.
+  defp model_pairs(provider, entries, deadline) do
+    Task.Supervisor.async_stream_nolink(
+      Nest.Models.TaskSupervisor,
+      entries,
+      fn entry -> model_entry(provider, entry, deadline) end,
+      max_concurrency: @probe_max_concurrency,
+      timeout: :infinity,
+      ordered: false,
+      zip_input_on_exit: true
+    )
+    |> Enum.flat_map(fn
+      {:ok, pair} -> [pair]
+      {:exit, {entry, reason}} -> [crashed_pair(provider, entry, reason)]
+    end)
+  end
 
+  # One `{key, model}` pair, resolving its modality through the one
+  # implementation of that rule (`MultiModal.resolve/4`). A probe that settles
+  # on nothing maps to `nil` ("nothing declares this"), never to a text-only
+  # claim.
+  defp model_entry(provider, entry, deadline) do
+    probe = fn p, n -> MultiModal.probe(p, n, deadline) end
+
+    model_pair(
+      provider,
+      entry,
+      MultiModal.resolve(provider, entry.name, entry.multi_modal, probe)
+    )
+  end
+
+  # A probe that dies must cost this provider one model's *modality* — not the
+  # model, not the provider's list. The `/models` body already answered for the
+  # name, the limit and the thinking levels, so the pair is rebuilt from the
+  # entry with `multi_modal: nil` ("nothing declares this") rather than dropped.
+  #
+  # Logged here, and nowhere else: `bounded/2` contains a probe that raises
+  # inside its own task and reports it as `:unknown`, which is the expected
+  # budget path and is silent. This clause is the other case — something raised
+  # outside that containment, which is a bug — so it is the only place that can
+  # report it.
+  defp crashed_pair(provider, entry, reason) do
+    Logger.warning(
+      "Model scan: the probe for #{entry.name} crashed: #{MultiModal.describe_crash(reason)}"
+    )
+
+    model_pair(provider, entry, nil)
+  end
+
+  defp model_pair(provider, entry, multi_modal) do
     {{provider.name, entry.name},
      %DotConfig.Model{
        name: entry.name,
@@ -661,18 +696,4 @@ defmodule Nest.Models do
        thinking_levels: entry.thinking_levels
      }}
   end
-
-  # A probe that crashes or is killed must cost this provider one model's
-  # modality, not its whole model list: the `/models` body already answered for
-  # the name, the limit and the thinking levels. The failed entry therefore
-  # contributes nothing to the map rather than a pair with a made-up key.
-  #
-  # Nothing is logged here: a probe that crashed has already been reported by
-  # `MultiModal.bounded/2`, which is the only place that can tell a crash from
-  # a probe that simply ran out of budget. Logging again here would report one
-  # event twice and would also report the expected budget path as a failure.
-  # This clause exists because `Task.async_stream/3` can still yield an exit
-  # for a task it killed, and that must not take the provider's list with it.
-  defp model_entries({:ok, pair}), do: [pair]
-  defp model_entries({:exit, _reason}), do: []
 end

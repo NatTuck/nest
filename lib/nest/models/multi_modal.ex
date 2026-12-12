@@ -13,14 +13,20 @@ defmodule Nest.Models.MultiModal do
     * **unknown** — `nil`: the provider publishes no modality field we
       recognize.
 
-  `resolve/3` derives that value for one discovered model.
-  `Nest.LLM.Discover` reads the provider's `/models` body; a definite
-  answer from it is always kept. Only when the body says nothing *and*
-  the provider opted in with `probe-multimodal = true` is the model
-  handed to `Nest.LLM.MultimodalProbe`, whose three-valued answer maps
-  onto the same vocabulary. That probe is the expensive one — a request
-  per model — so its answer is kept in `Nest.LLM.MultimodalCache` and
-  reused until it expires or the provider's endpoint changes.
+  `resolve/4` derives that value for one discovered model, and it is the one
+  implementation of the gate: `Nest.LLM.Discover` reads the provider's
+  `/models` body; a definite answer from it is always kept. Only when the body
+  says nothing *and* the provider opted in with `probe-multimodal = true` is
+  the model handed to `Nest.LLM.MultimodalProbe`, whose three-valued answer
+  maps onto the same vocabulary. That probe is the expensive one — a request
+  per model — so its answer is kept in `Nest.LLM.MultimodalCache` and reused
+  until it expires or the provider's endpoint changes.
+
+  The probe itself is a *parameter* of `resolve/4` rather than something this
+  module reaches for, because a scan has to bound it: every probe of a scan
+  shares one absolute deadline (`probe/3`), and the scan passes that bounded
+  probe in. `resolve/3` is the same gate with the plain cached probe, for a
+  caller with no deadline to impose.
 
   `effective/2` picks between a static `multi-modal` and the
   discovered value for the merged catalog entry: static config is
@@ -45,7 +51,8 @@ defmodule Nest.Models.MultiModal do
   @text_only %{"input" => []}
 
   @doc """
-  The multi-modal vocabulary for `name` as discovered from `provider`.
+  The multi-modal vocabulary for `name` as discovered from `provider`, using
+  the cached probe and no deadline.
 
   `detected` is what the provider's `/models` body said: `nil` when it
   published no recognized modality field. The probe runs only for a
@@ -55,15 +62,6 @@ defmodule Nest.Models.MultiModal do
   @spec resolve(Provider.t(), String.t(), map() | nil) :: map() | nil
   def resolve(%Provider{} = provider, name, detected),
     do: resolve(provider, name, detected, &cached_probe/2)
-
-  @doc """
-  Whether `entry` is a model this provider opted into probing, and whose
-  `/models` body said nothing about modality — the only case that costs a
-  request.
-  """
-  @spec probe_needed?(Provider.t(), map()) :: boolean()
-  def probe_needed?(%Provider{probe_multimodal: true}, %{multi_modal: nil}), do: true
-  def probe_needed?(_provider, _entry), do: false
 
   @typedoc """
   An absolute deadline on the monotonic clock (`System.monotonic_time/1`
@@ -93,15 +91,6 @@ defmodule Nest.Models.MultiModal do
   @spec probe(Provider.t(), String.t(), deadline()) :: :positive | :negative | :unknown
   def probe(%Provider{} = provider, name, deadline) when is_binary(name),
     do: cached_probe(provider, name, deadline)
-
-  @doc """
-  The three-valued vocabulary for a probe `verdict`: `nil` for `:unknown`,
-  which is "nothing declares this", not a claim of text-only.
-  """
-  @spec vocabulary(:positive | :negative | :unknown) :: map() | nil
-  def vocabulary(:positive), do: @image_input
-  def vocabulary(:negative), do: @text_only
-  def vocabulary(:unknown), do: nil
 
   # A cached verdict answers for free; a miss falls through to the real
   # probe and remembers what it settles on. `:unknown` is not a finding
@@ -159,7 +148,7 @@ defmodule Nest.Models.MultiModal do
         verdict
 
       {:exit, reason} ->
-        Logger.warning("Model probe crashed: #{inspect(reason)}")
+        Logger.warning("Model probe crashed: #{describe_crash(reason)}")
         :unknown
 
       nil ->
@@ -169,9 +158,24 @@ defmodule Nest.Models.MultiModal do
   end
 
   @doc false
+  # The human part of a task exit reason: `{exception, stacktrace}` for a
+  # raise. A one-line warning should carry the exception's message, not a
+  # whole stacktrace; anything else (an exit reason, a throw) is inspected.
+  #
+  # Shared by this module's `bounded/2` and by `Nest.Models`, which reports the
+  # crashes `bounded/2` cannot contain. One wording, so one event cannot be
+  # described two ways.
+  @spec describe_crash(term()) :: String.t()
+  def describe_crash({%{__exception__: true} = error, _stacktrace}),
+    do: Exception.message(error)
+
+  def describe_crash(reason), do: inspect(reason)
+
+  @doc false
   # The probe seam: probing costs a request per model, and its gate is
-  # worth testing without the real HTTP call, so the two-argument probe
-  # is passed in. `resolve/3` is the only caller in production code.
+  # worth testing without the real HTTP call, so the probe is passed in. This
+  # is the one implementation of the gate; `resolve/3` supplies the cached
+  # probe, and a scan supplies its own deadline-bounded one (`probe/3`).
   @spec resolve(Provider.t(), String.t(), map() | nil, (Provider.t(), String.t() ->
                                                           :positive | :negative | :unknown)) ::
           map() | nil
