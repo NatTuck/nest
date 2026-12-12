@@ -309,6 +309,24 @@ defmodule Nest.Agents do
   end
 
   @doc """
+  Stops an agent in `space_id` and marks it archived — along with every
+  descendant — so it leaves the active list and stops appearing to `agents-list`.
+
+  The scratch directory goes with the process: a stop removes `/tmp/<name>/`
+  (`Nest.Agents.Agent.Shutdown`), so archiving an agent destroys whatever it
+  left there. That is why the UI asks first. `unarchive_agent/2` brings the rows
+  back — the directory is made again the next time the agent runs, empty.
+
+  The agent is stopped whether or not it was running, and the rows are marked
+  either way, so this is `:ok` for a stopped agent too. Returns
+  `{:error, :not_found}` when no row exists.
+  """
+  @spec archive_agent(integer(), String.t()) :: :ok | {:error, :not_found}
+  def archive_agent(space_id, name) do
+    Supervisor.archive_agent(space_id, name)
+  end
+
+  @doc """
   Restores an archived agent in `space_id` (and its whole archived
   subtree) to the active list: clears the rows' `archived` flag and
   broadcasts `agent:unarchived` for each restored agent on the lobby

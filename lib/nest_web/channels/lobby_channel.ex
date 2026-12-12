@@ -44,6 +44,7 @@ defmodule NestWeb.LobbyChannel do
   alias Nest.Vocations
   alias NestWeb.ErrorPayload
   alias NestWeb.InviteJSON
+  alias NestWeb.LobbyChannel.AgentArchive
   alias NestWeb.LobbyChannel.AgentErrors
   alias NestWeb.LobbyChannel.AgentSpawn
   alias NestWeb.LobbyChannel.Authz
@@ -423,35 +424,23 @@ defmodule NestWeb.LobbyChannel do
   def handle_in("unarchive_space", _payload, socket),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
+  # Restore an archived agent (and its archived subtree) to the space's active
+  # list. The agent comes back on demand, not eagerly: the rows are unmarked and
+  # every session's sidebar moves it out of its Archived group.
   @impl true
-  def handle_in(
-        "unarchive_agent",
-        %{"name" => name, "space_id" => space_id},
-        socket
-      )
-      when is_binary(name) and is_integer(space_id) do
-    case Authz.authorize_owner_or_shared(space_id, name, socket.assigns.current_user) do
-      {:ok, :owner} ->
-        case Agents.unarchive_agent(space_id, name) do
-          :ok ->
-            {:reply, {:ok, %{}}, socket}
-
-          {:error, {:parent_archived, parent}} ->
-            {:reply, {:error, %{"reason" => "parent_archived", "parent" => parent}}, socket}
-
-          {:error, reason} ->
-            {:reply, {:error, ErrorPayload.from_reason(reason)}, socket}
-        end
-
-      {:ok, :shared} ->
-        {:reply, {:error, %{"reason" => "shared_read_only"}}, socket}
-
-      {:error, reason} ->
-        {:reply, {:error, ErrorPayload.from_reason(reason)}, socket}
-    end
-  end
+  def handle_in("unarchive_agent", payload, socket) when is_map(payload),
+    do: AgentArchive.unarchive_agent(payload, socket)
 
   def handle_in("unarchive_agent", _payload, socket),
+    do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
+
+  # Stop an agent and take it (and its subtree) out of the active tree. The
+  # client confirms first: the stop deletes the agent's scratch directory.
+  @impl true
+  def handle_in("archive_agent", payload, socket) when is_map(payload),
+    do: AgentArchive.archive_agent(payload, socket)
+
+  def handle_in("archive_agent", _payload, socket),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
   # One more agent at the top of a space, a peer of its root (#209).
