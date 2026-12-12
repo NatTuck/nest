@@ -45,6 +45,7 @@ defmodule NestWeb.LobbyChannel do
   alias NestWeb.ErrorPayload
   alias NestWeb.InviteJSON
   alias NestWeb.LobbyChannel.AgentArchive
+  alias NestWeb.LobbyChannel.AgentClone
   alias NestWeb.LobbyChannel.AgentErrors
   alias NestWeb.LobbyChannel.AgentSpawn
   alias NestWeb.LobbyChannel.Authz
@@ -449,6 +450,15 @@ defmodule NestWeb.LobbyChannel do
     do: AgentSpawn.spawn_agent(payload, socket)
 
   def handle_in("spawn_agent", _payload, socket),
+    do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
+
+  # Copy an agent as it was at one of its messages (#238): a new agent sharing
+  # the sequence up to that message, idle and untracked.
+  @impl true
+  def handle_in("clone_agent", payload, socket) when is_map(payload),
+    do: AgentClone.clone_agent(payload, socket)
+
+  def handle_in("clone_agent", _payload, socket),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
   # The space feed (`/space/:slug`): its initial read, the composer's send, and

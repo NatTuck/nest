@@ -19,6 +19,7 @@ defmodule Nest.Agents.Supervisor do
   alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Config
   alias Nest.Agents.Agent.Init
+  alias Nest.Agents.Agent.ManualFork
   alias Nest.Agents.Agent.Turn.GiveUpDelivery
   alias Nest.Agents.PersistedAgent
   alias Nest.Agents.StartGuard
@@ -212,6 +213,11 @@ defmodule Nest.Agents.Supervisor do
   blank, and a named one is resolved and whitelisted exactly as a fresh spawn's
   is (`Nest.Agents.SpawnVocation.resolve/2`) — refused if it cannot be honoured,
   never dropped.
+
+  `opts[:fork_at]` names a message index: the child is then the parent as it was
+  at that message, and owns no rows of its own
+  (`Nest.Agents.Agent.ManualFork`). Omitted — the `agents-spawn` clone — forks
+  at the parent's tail and owns the rows that answer its trailing tool call.
   """
   @spec start_agent_with_parent(Nest.Agents.Agent.t(), String.t(), map() | nil, keyword()) ::
           {:ok, String.t()} | {:error, term()}
@@ -252,7 +258,8 @@ defmodule Nest.Agents.Supervisor do
   defp build_clone(parent_state, instruction, model_override, opts) do
     with {:ok, vocation_id} <- resolve_clone_vocation(parent_state, Keyword.get(opts, :vocation)),
          {:ok, %PersistedAgent{id: parent_id}} <-
-           Persistence.fetch_agent(parent_state.space_id, parent_state.name) do
+           Persistence.fetch_agent(parent_state.space_id, parent_state.name),
+         {:ok, fork} <- clone_fork(parent_state, Keyword.get(opts, :fork_at)) do
       child_name = generate_unique_name_for_space(parent_state.space_id)
 
       attrs =
@@ -262,7 +269,8 @@ defmodule Nest.Agents.Supervisor do
           child_name,
           parent_id,
           model_override,
-          Keyword.get(opts, :mode)
+          Keyword.get(opts, :mode),
+          fork
         )
         |> put_vocation(vocation_id)
         |> Persistence.build_agent_attrs()
@@ -270,6 +278,15 @@ defmodule Nest.Agents.Supervisor do
       {:ok, child_name, attrs}
     end
   end
+
+  # The clone's sequence boundary. A named index is a fork at that message, and
+  # the index is checked against the parent's own sequence *here*, before a name
+  # is generated or a row is written: a stale page asking to fork past the end of
+  # the conversation gets `:index_not_found` and nothing else happens. No index is
+  # the `agents-spawn` clone, which forks at the parent's tail and owns the rows
+  # answering its trailing tool call (`PreSpawn` builds that one itself).
+  defp clone_fork(_parent_state, nil), do: {:ok, nil}
+  defp clone_fork(parent_state, index), do: ManualFork.fork(parent_state, index)
 
   # A named vocation is the child's, and the inherited *struct* has to go with
   # the id: `Init` composes the child's prompt and tool list from the struct, so

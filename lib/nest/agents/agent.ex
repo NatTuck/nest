@@ -57,7 +57,7 @@ defmodule Nest.Agents.Agent do
     # `shared` mirrors `agents.shared` so the lobby filter
     # and ownership checks don't need a DB lookup. Children
     # inherit their parent's `shared` value (see
-    # `PreSpawn.build_child_attrs/5`).
+    # `PreSpawn.build_child_attrs/7`).
     shared: false,
     # The space's context-warnings setting, read at init into the machine's `ctx`
     # and never onto the mounts: nothing about it reaches a command.
@@ -153,7 +153,7 @@ defmodule Nest.Agents.Agent do
   @doc """
   Build a child agent's attrs from a parent state and the clone
   instruction. Pure data shaping — no DB writes, no spawning. Full
-  contract: `Nest.Agents.Agent.PreSpawn.build_child_attrs/5`.
+  contract: `Nest.Agents.Agent.PreSpawn.build_child_attrs/7`.
   """
   @spec build_child_attrs(
           map(),
@@ -161,7 +161,8 @@ defmodule Nest.Agents.Agent do
           String.t(),
           integer(),
           map() | nil,
-          String.t() | nil
+          String.t() | nil,
+          Nest.Agents.Agent.ManualFork.fork() | nil
         ) :: map()
   defdelegate build_child_attrs(
                 parent_state,
@@ -169,7 +170,8 @@ defmodule Nest.Agents.Agent do
                 child_name,
                 parent_id,
                 model_override \\ nil,
-                mode \\ nil
+                mode \\ nil,
+                fork \\ nil
               ),
               to: PreSpawn
 

@@ -14,12 +14,13 @@ defmodule Nest.Agents.Agent.PreSpawn do
   Extracted from `Nest.Agents.Agent` for the same reason as `Init`,
   `ClientAPI` and the `*Handler` modules: the GenServer module was at the
   source-file line cap. `Agent` re-exports the three entry points
-  (`pre_spawn/1`, `pre_load_heal/1`, `build_child_attrs/5`) unchanged, so
+  (`pre_spawn/1`, `pre_load_heal/1`, `build_child_attrs/7`) unchanged, so
   callers keep using them through the GenServer module.
   """
 
   alias Nest.Agents.Agent.Config
   alias Nest.Agents.Agent.Init
+  alias Nest.Agents.Agent.ManualFork
   alias Nest.Agents.Agent.ModeAuthority
   alias Nest.Agents.Agent.TmpSpace
   alias Nest.Agents.PersistedAgent
@@ -101,7 +102,7 @@ defmodule Nest.Agents.Agent.PreSpawn do
   #
   # Public because the two attrs builders that feed `pre_spawn/1` live in
   # different modules (`SubAgent.build_fresh_child_attrs/7` for a fresh child and
-  # `build_child_attrs/6` for a clone) and must agree about what "named" means.
+  # `build_child_attrs/7` for a clone) and must agree about what "named" means.
   @spec put_named_mode(map(), term()) :: map()
   def put_named_mode(attrs, mode) when is_binary(mode) and mode != "",
     do: Map.put(attrs, :mode, mode)
@@ -423,23 +424,37 @@ defmodule Nest.Agents.Agent.PreSpawn do
     * `model_override` — an optional `%{name: ..., provider: ...}`
       map for the child's model; the child inherits the parent's
       model when it is `nil`
+    * `fork` — the sequence boundary the clone starts from: `nil`
+      for the tool clone, which forks at the parent's tail and owns
+      the synthetic rows that answer its trailing `agents-spawn`
+      call, or a `Nest.Agents.Agent.ManualFork.fork/2` result for a
+      clone of the parent as it was at one message (which owns no
+      rows at all)
 
   Returns the attrs map ready to pass to `start_link/1`.
   """
-  @spec build_child_attrs(map(), String.t(), String.t(), integer(), map() | nil, String.t() | nil) ::
-          map()
+  @spec build_child_attrs(
+          map(),
+          String.t(),
+          String.t(),
+          integer(),
+          map() | nil,
+          String.t() | nil,
+          Nest.Agents.Agent.ManualFork.fork() | nil
+        ) :: map()
   def build_child_attrs(
         parent_state,
         instruction,
         child_name,
         parent_id,
         model_override \\ nil,
-        mode \\ nil
+        mode \\ nil,
+        fork \\ nil
       )
       when is_map(parent_state) and is_binary(instruction) and is_binary(child_name) do
     Map.merge(
       inherited_attrs(parent_state, child_name, parent_id, model_override),
-      fork_attrs(parent_state, child_name)
+      fork_attrs(parent_state, child_name, fork)
     )
     |> put_named_mode(mode)
   end
@@ -467,25 +482,34 @@ defmodule Nest.Agents.Agent.PreSpawn do
     }
   end
 
-  # The fork's sequence boundary: `nil` for a fresh child (owns from 0), the
-  # first owned index for a clone (shares everything below it). The child also
-  # inherits the shared boundary — below `F` belong to ancestors, and the
-  # partition must file the ancestor marker (and everything it archived) as
-  # archived here too.
-  defp fork_attrs(parent_state, child_name) do
+  # The fork's sequence boundary: a manual fork at one message (which derives
+  # every fact about it from that message — see
+  # `Nest.Agents.Agent.ManualFork`), or the tool clone at the parent's tail.
+  #
+  # The tail clone inherits the parent's boundary and marker count, and that is
+  # right there: its fork point *is* the tail, so the parent's current pointer is
+  # the highest marker at or below it. `archived_summary` rides along so `Init`
+  # can see the inherited system row: without it a clone of a compacted parent
+  # looks system-row-less, and `Init.prepend_system/5` renumbers the fork rows
+  # that were persisted at their unshifted indices.
+  defp fork_attrs(parent_state, child_name, nil) do
     {fork_index, preloaded, next_index} = clone_fork(parent_state, child_name)
+    boundary = Map.get(parent_state.chat_state, :last_compaction_index, -1)
 
     %{
       fork_message_index: fork_index,
       preloaded_messages: preloaded,
-      last_compaction_index: Map.get(parent_state.chat_state, :last_compaction_index, -1),
+      last_compaction_index: boundary,
       compaction_count: Map.get(parent_state.chat_state, :compaction_count, 0),
+      archived_summary: ManualFork.archived_summary(parent_state, boundary),
       next_message_index: next_index
     }
   end
 
+  defp fork_attrs(_parent_state, _child_name, fork), do: fork
+
   # The clone's forked message prefix and the index it owns from. Extracted from
-  # `build_child_attrs/5` to keep that function's ABC size down.
+  # `build_child_attrs/7` to keep that function's ABC size down.
   #
   # The clone starts from the parent LLM-facing context: the visible `messages`
   # only. The archived slice is not part of any context - it is derived on

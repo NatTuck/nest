@@ -10,7 +10,7 @@ defmodule Nest.Agents.Agent.SharedMessageStructureTest do
     * a detached clone (fork cleared at compaction) owns its own rows.
 
   These tests drive the persistence layer directly
-  (`Agent.build_child_attrs/5` + `Agent.pre_spawn/1` +
+  (`Agent.build_child_attrs/7` + `Agent.pre_spawn/1` +
   `Persistence.load_full_messages/2`) so they don't depend on a live
   GenServer or an LLM.
   """

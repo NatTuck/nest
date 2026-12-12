@@ -17,6 +17,12 @@ defmodule Nest.Agents do
   alias Nest.Persistence
   alias Nest.Vocations
 
+  # How long a manual spawn or clone waits for the agent it is asked of. The same
+  # bound `ToolLoop` uses for the same call (`:spawn_agent_request`): it covers a
+  # DB insert, a process start and a registry entry, and it is a backstop rather
+  # than an expectation.
+  @spawn_request_timeout 30_000
+
   @doc """
   Creates a new agent with the given model in `space_id`.
 
@@ -306,6 +312,34 @@ defmodule Nest.Agents do
   @spec list_archived_agents_for_space(integer()) :: list(map())
   def list_archived_agents_for_space(space_id) do
     Visibility.list_archived_agents_for_space(space_id)
+  end
+
+  @doc """
+  Clone an agent as it was at message `index`: a new agent in `space_id` that
+  shares the parent's sequence up to and including that message, and owns no
+  messages of its own.
+
+  The clone is the same agent whether or not the parent has compacted since
+  `index` — its boundary is the highest compaction marker at or below `index`,
+  not the parent's current one (`Nest.Agents.Agent.ManualFork`). It is a child
+  in the tree (so archiving the parent archives it) and it is *not* tracked as an
+  outstanding query: the human asked for it, not the parent's model, so the
+  parent has nothing to wait for.
+
+  `index` is checked against the parent's own sequence: one that is negative or
+  past its last message is `{:error, :index_not_found}`, and nothing is created.
+  """
+  @spec clone_agent(integer(), String.t(), integer()) :: {:ok, String.t()} | {:error, term()}
+  def clone_agent(space_id, name, index) when is_integer(index) do
+    # The existing spawn call, not a new one: the agent is the only process that
+    # holds the sequence a fork is derived from, and this is the call that already
+    # carries a clone request into it. `query` is empty because nothing is being
+    # asked of the clone — that is also what keeps it out of the children machine.
+    opts = %{clone_context: true, fork_at: index, query: ""}
+
+    with_agent(space_id, name, fn pid ->
+      GenServer.call(pid, {:spawn_agent_request, self(), opts}, @spawn_request_timeout)
+    end)
   end
 
   @doc """
