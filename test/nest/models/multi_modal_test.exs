@@ -10,10 +10,12 @@ defmodule Nest.Models.MultiModalTest do
   """
   use ExUnit.Case, async: true
 
+  import ExUnit.CaptureLog
   import Mimic
 
   alias Nest.DotConfig
   alias Nest.LLM.MultimodalCache
+  alias Nest.LLM.MultimodalProbe
   alias Nest.Models.MultiModal
 
   setup :verify_on_exit!
@@ -141,6 +143,29 @@ defmodule Nest.Models.MultiModalTest do
 
       assert MultiModal.resolve(opted_in(), "cached-image", nil) == @image
       assert MultiModal.resolve(opted_in(), "cached-text", nil) == @text_only
+    end
+  end
+
+  describe "probe/3 (a verdict bounded by the scan's deadline)" do
+    test "a probe that exits for a reason that is not a raise is unknown, and says so" do
+      # `bounded/2` reports the two ways of ending early differently: running
+      # out of budget is the expected path and is silent, while a task that
+      # *died* is a bug and warns. `describe_crash/1` has a clause per shape of
+      # reason, and the rest of the suite only ever produces the raise shape
+      # (`{exception, stacktrace}`) — so this pins the other one: a bare exit
+      # reason, which is inspected rather than unwrapped, and the wording that
+      # clause produces.
+      stub(MultimodalProbe, :probe, fn _provider, _name -> exit(:boom) end)
+
+      deadline = System.monotonic_time(:millisecond) + 1_000
+
+      {verdict, log} = with_log(fn -> MultiModal.probe(opted_in(), "m", deadline) end)
+
+      assert verdict == :unknown
+
+      # Inclusion only: `capture_log` is not process-scoped, so an absence
+      # assertion here could be tripped by any other test's output.
+      assert log =~ "Model probe crashed: :boom"
     end
   end
 

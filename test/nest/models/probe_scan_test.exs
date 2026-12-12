@@ -309,19 +309,20 @@ defmodule Nest.Models.ProbeScanTest do
       assert log =~ "Model probe crashed"
     end
 
-    test "a probe that raises costs one model's modality, not the provider's list" do
+    test "a raise outside the probe's own task costs one model's modality, not the provider's list" do
       install_provider(listing(["m1", "m2"]))
 
       # A raise from *inside* `model_entry/3`, here from the cache read that
       # `MultiModal.probe/3` does before it starts a probe. That placement is
       # deliberate: `bounded/2` contains a probe that raises inside its own
       # task, so a raise from the probe itself would never reach this layer.
-      # This one does — it is the same class of failure as an unbounded probe
-      # (`:infinity`) or a corrupted cache file, and it is what the outer
-      # containment exists for: the element runs in an `async_stream_nolink`
-      # task, so the caller survives, `zip_input_on_exit` pairs the entry back
-      # with the crash, and the pair is rebuilt from the `/models` body's own
-      # answer for the name and the thinking levels.
+      # This one does. What it stands for is any bug that raises between the
+      # entry and `bounded/2`'s task — anything raising *outside* the
+      # containment `bounded/2` provides — and it is what the outer containment
+      # exists for: the element runs in an `async_stream_nolink` task, so the
+      # caller survives, `zip_input_on_exit` pairs the entry back with the
+      # crash, and the pair is rebuilt from the `/models` body's own answer for
+      # the name and the thinking levels.
       #
       # The sibling is a cache *hit*, so it needs no request and the two models
       # differ only in which one crashed. Under a *linked* `Task.async_stream/3`

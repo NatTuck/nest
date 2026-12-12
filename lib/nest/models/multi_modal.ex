@@ -25,8 +25,9 @@ defmodule Nest.Models.MultiModal do
   The probe itself is a *parameter* of `resolve/4` rather than something this
   module reaches for, because a scan has to bound it: every probe of a scan
   shares one absolute deadline (`probe/3`), and the scan passes that bounded
-  probe in. `resolve/3` is the same gate with the plain cached probe, for a
-  caller with no deadline to impose.
+  probe in. `resolve/3` is the same gate with the plain cached probe; it is the
+  seam the tests drive the gate through, and production goes through
+  `resolve/4`.
 
   `effective/2` picks between a static `multi-modal` and the
   discovered value for the merged catalog entry: static config is
@@ -51,13 +52,18 @@ defmodule Nest.Models.MultiModal do
   @text_only %{"input" => []}
 
   @doc """
-  The multi-modal vocabulary for `name` as discovered from `provider`, using
-  the cached probe and no deadline.
+  The multi-modal vocabulary for `name` as discovered from `provider`, with the
+  plain cached probe and no deadline.
 
   `detected` is what the provider's `/models` body said: `nil` when it
   published no recognized modality field. The probe runs only for a
   provider with `probe_multimodal: true` and only while `detected` is
   `nil`.
+
+  Production does not call this. A scan needs a *bounded* probe, so
+  `Nest.Models` calls `resolve/4` with `probe/3`'s deadline-bound one. This is
+  the same gate with no deadline attached, and it is the seam the tests drive
+  that gate through without an HTTP call.
   """
   @spec resolve(Provider.t(), String.t(), map() | nil) :: map() | nil
   def resolve(%Provider{} = provider, name, detected),
