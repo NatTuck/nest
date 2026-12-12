@@ -130,27 +130,22 @@ defmodule NestWeb.LobbyChannel do
   # delivers it to this client only. Every one of the user's sessions holds
   # its own subscription, so they all get it — and no other user does, which
   # is what the pre-#41 global `"lobby"` broadcast could not promise.
-  @impl true
-  def handle_info({:agent_created, payload}, socket) do
-    push(socket, "agent:created", payload)
-    {:noreply, socket}
-  end
+  #
+  # One clause for all five because the bodies are identical. The event names
+  # are spelled out rather than derived from the tag: they are the client's
+  # contract, and a frame whose name stopped matching its tag would otherwise
+  # reach the browser under an event nothing listens for.
+  @lifecycle_events %{
+    agent_created: "agent:created",
+    agent_stopped: "agent:stopped",
+    agent_archived: "agent:archived",
+    agent_unarchived: "agent:unarchived",
+    agent_updated: "agent:updated"
+  }
 
   @impl true
-  def handle_info({:agent_stopped, payload}, socket) do
-    push(socket, "agent:stopped", payload)
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_info({:agent_archived, payload}, socket) do
-    push(socket, "agent:archived", payload)
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_info({:agent_updated, payload}, socket) do
-    push(socket, "agent:updated", payload)
+  def handle_info({tag, payload}, socket) when is_map_key(@lifecycle_events, tag) do
+    push(socket, Map.fetch!(@lifecycle_events, tag), payload)
     {:noreply, socket}
   end
 

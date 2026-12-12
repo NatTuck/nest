@@ -30,11 +30,13 @@ defmodule NestWeb.LobbyChannel.AgentArchive do
 
   ## The announcements
 
-  Nothing is broadcast from here. `Supervisor.archive_agent/2` and
-  `Supervisor.unarchive_agent/2` emit `agent:archived` / `agent:unarchived` on
-  the space topic for every agent they move, and the channel forwards them, so a
-  second browser's tree moves the row without a reload — and neither reply
-  carries state the frames do not.
+  Nothing is broadcast from here. `Supervisor.archive_agent/2` emits
+  `agent:archived` and `Supervisor.unarchive_agent/2` emits `agent:unarchived`
+  — once per agent moved, since both walk a subtree — and both ride the space's
+  topic (`Broadcasts.agent_archived/2`, `Broadcasts.agent_unarchived/2`), which
+  the channel forwards as the same-named push. So a second browser's tree moves
+  the row without a reload, only clients that can see the space are told, and
+  neither reply carries state the frames do not.
   """
 
   alias Nest.Agents

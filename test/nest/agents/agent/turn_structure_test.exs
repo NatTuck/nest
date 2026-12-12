@@ -23,11 +23,79 @@ defmodule Nest.Agents.Agent.TurnStructureTest do
         ])
 
       offenders =
-        for path <- @agent_sources, sequence_writer?(path), path not in allowed, do: path
+        for path <- @agent_sources,
+            sequence_writer?(File.read!(path)),
+            path not in allowed,
+            do: path
 
       assert offenders == [],
              "unexpected live-sequence writer(s): #{inspect(offenders)}; " <>
                "route the write through MessageAppender instead"
+
+      # ...and the guard is not vacuous: every writer it names is one it flags,
+      # so a pattern that stopped matching real writes fails here instead of
+      # passing because it flags nothing at all.
+      assert Enum.all?(allowed, &sequence_writer?(File.read!(&1)))
+    end
+  end
+
+  describe "the sequence-writer guard itself" do
+    # A source-scan guard that never exercises its failing branch is a guard that
+    # cannot fail (the defect #208 was). These cases are the predicate's two
+    # answers, on sources written to say which side of the line they are on.
+    #
+    # The near-miss matters as much as the write: `chat_state` carrying a field
+    # that is *not* the sequence (`read_files`, `context_projection`) is not a
+    # write of the sequence, and a pattern that flagged it would force a
+    # non-writer to be added to `allowed` — which is how a guard rots.
+    test "flags a sequence write, and only a write" do
+      cases = [
+        {"an update of the live messages",
+         """
+         defp clear(state), do: %{state | chat_state: %{state.chat_state | messages: []}}
+         """, true},
+        {"an update of the counter, across lines",
+         """
+         %{
+           state
+           | chat_state: %{
+               state.chat_state
+               | messages: messages,
+                 next_message_index: index + 1
+             }
+         }
+         """, true},
+        {"a struct update naming the module",
+         """
+         defp bump(state), do: %Agent{state | chat_state: %{state.chat_state | next_message_index: 1}}
+         """, true},
+        {"a put_in on the sequence path",
+         """
+         defp stamp(state, rows), do: put_in(state.chat_state.messages, rows)
+         """, true},
+        {"an update_in on the sequence path",
+         """
+         defp stamp(state, fun), do: update_in(state, [:chat_state, :next_message_index], fun)
+         """, true},
+        {"a read that pattern-matches the counter",
+         """
+         def fork(%Agent{chat_state: %{next_message_index: next}} = state, index) do
+           if index < next, do: {:ok, state.chat_state.messages}
+         end
+         """, false},
+        {"a read through the struct",
+         """
+         def fork(state, index), do: index < state.chat_state.next_message_index
+         """, false},
+        {"an update of a chat_state field that is not the sequence",
+         """
+         defp reset(state), do: %{state | chat_state: %{state.chat_state | read_files: %{}}}
+         """, false}
+      ]
+
+      for {label, source, expected} <- cases do
+        assert sequence_writer?(source) == expected, label
+      end
     end
   end
 
@@ -49,6 +117,31 @@ defmodule Nest.Agents.Agent.TurnStructureTest do
     end
   end
 
-  @sequence_write ~r/chat_state:\s*%\{[^}]*(?:\bmessages:|\bnext_message_index:)/s
-  defp sequence_writer?(path), do: Regex.match?(@sequence_write, File.read!(path))
+  # A *write* of the live sequence, and only a write.
+  #
+  # The pattern is a map construction or update of `chat_state` whose new value
+  # sets `messages` or `next_message_index` — `%{state | chat_state: %{state.chat_state
+  # | messages: …}}`, `%Agent{… | chat_state: …}` — or a `put_in`/`update_in` on
+  # that path. A field of `chat_state` that is not the sequence (`read_files`,
+  # `context_projection`) is not a write of it and is not matched.
+  #
+  # A *read* must look however it likes. The pattern used to be
+  # `chat_state: %{… messages:`, which is also the shape of a match in a function
+  # head, so `Nest.Agents.Agent.ManualFork.fork/2` had to be reshaped to dodge a
+  # guard it could not violate.
+  #
+  # A call into `MessageAppender` is the sanctioned route (`callbacks.ex` and
+  # `turn/executor.ex` both take it) and is deliberately not matched: the caller
+  # is not mutating `chat_state`, it is handing the append to the module that owns
+  # it, and flagging that would make the guard demand an exemption for delegation.
+  @sequence_write ~r/%[A-Za-z0-9_.]*\{[^}]*\|[^}]*chat_state:\s*%\{[^}]*(?:\bmessages:|\bnext_message_index:)/
+  @sequence_put ~r/(?:put_in|update_in)\([^\n]*chat_state[^\n]*(?:\bmessages\b|\bnext_message_index\b)/
+
+  @doc false
+  # The guard's predicate, public so its failing branch can be exercised with a
+  # source string rather than with a file the repository would have to contain.
+  @spec sequence_writer?(String.t()) :: boolean()
+  def sequence_writer?(source) when is_binary(source) do
+    Regex.match?(@sequence_write, source) or Regex.match?(@sequence_put, source)
+  end
 end

@@ -330,7 +330,7 @@ export function AgentTreeRow({
                 setRestoreError(restoreErrorMessage(err)),
               )
             }
-            className="mr-2 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5"
+            className="mr-2 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5 max-lg:opacity-100"
             aria-label={`Restore ${agent.name}`}
             title="Restore agent"
           >
@@ -344,7 +344,7 @@ export function AgentTreeRow({
             // Visible without a hover below `lg`: a phone has no hover, and the
             // class list already sizes this for a thumb there — an invisible
             // button is not one a thumb can find.
-            className="mr-2 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5 max-lg:opacity-100"
+            className="mr-2 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5 max-lg:opacity-100"
             aria-label={`Archive ${agent.name}`}
             title="Archive agent"
           >

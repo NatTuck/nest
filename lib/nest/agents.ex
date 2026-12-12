@@ -357,7 +357,7 @@ defmodule Nest.Agents do
   @doc """
   Restores an archived agent in `space_id` (and its whole archived
   subtree) to the active list: clears the rows' `archived` flag and
-  broadcasts `agent:unarchived` for each restored agent on the lobby
+  broadcasts `agent:unarchived` for each restored agent on the space's
   topic. The agents are rehydrated on demand, not eagerly restarted.
   Restoring an already-active agent is a no-op; restoring a child whose
   parent is still archived is refused with

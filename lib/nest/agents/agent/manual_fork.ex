@@ -70,11 +70,11 @@ defmodule Nest.Agents.Agent.ManualFork do
   """
   @spec fork(Agent.t(), integer()) :: {:ok, fork()} | {:error, :index_not_found}
   def fork(%Agent{} = parent_state, index) when is_integer(index) do
-    # Read through the struct rather than pattern-matching the chat state in the
-    # head: a `chat_state` map pattern in a function head is the shape the
-    # single-writer guard greps for (`Nest.Agents.Agent.TurnStructureTest`), and
-    # this is a read — a fork point the parent's sequence already reaches, or a
-    # refusal.
+    # `next_message_index` is the first index the parent has not written, so
+    # everything below it is a fork point the parent's sequence reaches. This is
+    # a read: the guard that keeps the live sequence single-writer
+    # (`Nest.Agents.Agent.TurnStructureTest`) matches a `chat_state` *update*, so
+    # reading it through the struct — or matching it in the head — is fine.
     next = parent_state.chat_state.next_message_index
 
     if index >= 0 and index < next do

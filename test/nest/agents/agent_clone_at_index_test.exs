@@ -102,6 +102,84 @@ defmodule Nest.Agents.AgentCloneAtIndexTest do
       assert full_indices(space_id, after_compaction) == full_indices(space_id, before)
     end
 
+    test "a fork exactly on a compaction marker owns nothing and keeps that boundary" do
+      {space_id, parent} = start_parent()
+      marker = 7
+
+      assert {:ok, clone} = Agents.clone_agent(space_id, parent, marker)
+      pid = allow_agent(space_id, clone)
+      AgentTestHelpers.ensure_cleanup(clone)
+
+      # The marker *is* the boundary, so the live window is empty: the clone
+      # shares 0..7 — the marker row included — and owns nothing.
+      assert full_indices(space_id, clone) == Enum.to_list(0..marker)
+      assert Persistence.load_messages(space_id, clone) == []
+
+      {:ok, row} = Persistence.fetch_agent(space_id, clone)
+      assert row.fork_message_index == marker + 1
+      assert row.next_message_index == marker + 1
+      assert row.last_compaction_index == marker
+
+      # The inherited archive is the parent's at the marker: the marker row is
+      # its highest index, and there is exactly one of them.
+      attrs = load_attrs(space_id, clone)
+      assert attrs.preloaded_messages == []
+
+      assert %{highest_index: ^marker, marker_count: 1, has_system_row: true} =
+               attrs.archived_summary
+
+      # An empty live window is `Init.seed_from_db(state, [], …)`, so the counter
+      # comes from the archive rather than from any row the clone holds. No client
+      # read exposes `next_message_index` (`:sys.get_state` is not one), so it is
+      # pinned through the attrs a restart feeds `Init` — the same four inputs,
+      # the same derivation — and the running process is asked for the two
+      # counters it does publish.
+      assert attrs.next_message_index == marker + 1
+
+      info = Agent.get_public_info(pid)
+      assert info.last_compaction_index == marker
+      assert info.compaction_count == 1
+      # The in-memory system row is the whole active list (`do_seed/5`): every
+      # persisted row this clone can see is archived.
+      assert info.message_count == 1
+    end
+
+    test "a clone of a clone forks inside the first clone's window" do
+      {space_id, parent} = start_parent()
+
+      assert {:ok, first} = Agents.clone_agent(space_id, parent, @fork_at)
+      # The second clone is derived from the first clone's *running* sequence, so
+      # that process needs this test's connection.
+      allow_agent(space_id, first)
+      AgentTestHelpers.ensure_cleanup(first)
+      first_row_id = parent_row_id(space_id, first)
+
+      # The first clone shares 0..9 and owns nothing, so its window is the rows
+      # it inherited — 8 and 9. Forking at 8 is inside that window, one below the
+      # first clone's own fork, and the marker is reached through its fork.
+      assert {:ok, second} = Agents.clone_agent(space_id, first, 8)
+      AgentTestHelpers.ensure_cleanup(second)
+
+      assert full_indices(space_id, second) == Enum.to_list(0..8)
+      assert Persistence.load_messages(space_id, second) == []
+
+      {:ok, row} = Persistence.fetch_agent(space_id, second)
+      assert row.parent_id == first_row_id
+      assert row.depth == 2
+      assert row.fork_message_index == 9
+      assert row.next_message_index == 9
+      assert row.last_compaction_index == 7
+
+      attrs = load_attrs(space_id, second)
+      assert Enum.map(attrs.preloaded_messages, fn {_role, %{index: at}} -> at end) == [8]
+
+      # The summary is resolved through the first clone's `fork_message_index`:
+      # the first clone owns no rows at or below 7, so the walk lands on the
+      # parent's rows, which is where the marker and the system row are.
+      assert %{highest_index: 7, marker_count: 1, has_system_row: true} =
+               attrs.archived_summary
+    end
+
     test "an index the parent's sequence does not reach is refused, and nothing is created" do
       {space_id, parent} = start_parent()
       next = next_message_index(space_id, parent)

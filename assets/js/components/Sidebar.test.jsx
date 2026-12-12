@@ -1939,3 +1939,79 @@ describe("Sidebar logout", () => {
     delete window.__nest_socket;
   });
 });
+
+describe("hover-only row actions are reachable without a pointer", () => {
+  // Three row actions are `opacity-0` until their row is hovered: the active
+  // agent row's Archive, the archived agent row's Restore, and the archived
+  // space row's Restore. `opacity-0` does not take a button out of the tab
+  // order, so a keyboard user lands on a control they cannot see — and Enter on
+  // the Archive button archives an agent. A phone has no hover at all.
+  //
+  // jsdom has no CSS engine, so Tailwind's classes are inert here and
+  // `toBeVisible` cannot observe `opacity-0`. What is pinned is therefore the
+  // mechanism: each button is focusable (so it really is in the tab order) and
+  // its class list carries the reveal for keyboard focus — plus the touch
+  // reveal, which both agent rows need and the space row does not (it keeps its
+  // own sizing). Dropping either class is the failure this catches.
+  it("reveals each one on keyboard focus, and the agent rows on touch too", () => {
+    act(() => {
+      useStore.setState({
+        agents: [
+          {
+            name: "busy-bee",
+            space_id: 7,
+            parentId: null,
+            parentName: null,
+            depth: 0,
+          },
+        ],
+        archivedAgents: [
+          {
+            name: "old-agent",
+            space_id: 7,
+            parentId: null,
+            parentName: null,
+            depth: 0,
+            archived: true,
+          },
+        ],
+        spaces: [{ id: 7, slug: "my-space", name: "My Space" }],
+        archivedSpaces: [{ id: 3, slug: "gone", name: "Gone Space" }],
+        archivedCollapsed: true,
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/space/my-space"]}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const archive = screen.getByRole("button", { name: /archive busy-bee/i });
+    expect(archive.className).toContain("focus-visible:opacity-100");
+    expect(archive.className).toContain("max-lg:opacity-100");
+
+    // Tabbable: `:focus-visible` only styles an element focus can reach.
+    archive.focus();
+    expect(document.activeElement).toBe(archive);
+
+    act(() => {
+      screen.getByRole("button", { name: /toggle archived agents/i }).click();
+    });
+
+    const restoreAgent = screen.getByRole("button", {
+      name: /restore old-agent/i,
+    });
+    expect(restoreAgent.className).toContain("focus-visible:opacity-100");
+    expect(restoreAgent.className).toContain("max-lg:opacity-100");
+
+    act(() => {
+      screen.getByRole("button", { name: /toggle archived spaces/i }).click();
+    });
+
+    const restoreSpace = screen.getByRole("button", {
+      name: /restore gone space/i,
+    });
+    expect(restoreSpace.className).toContain("focus-visible:opacity-100");
+  });
+});

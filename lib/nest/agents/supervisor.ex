@@ -519,9 +519,10 @@ defmodule Nest.Agents.Supervisor do
   `get_agent/2` when it is next addressed (mirroring
   `Nest.Spaces.unarchive_space/1`).
 
-  Broadcasts `agent:unarchived` on the lobby topic once per restored
-  agent so connected clients can move them out of the per-space
-  "Archived" group.
+  Broadcasts `agent:unarchived` on the space's topic once per restored
+  agent (`Broadcasts.agent_unarchived/2`, the same per-space audience
+  `agent:archived` has) so connected clients can move them out of the
+  per-space "Archived" group — and no other user hears the name.
 
   Restoring an agent that is already active is a no-op (`:ok`).
   Restoring a child whose parent is still archived is refused with
@@ -542,10 +543,17 @@ defmodule Nest.Agents.Supervisor do
     end
   end
 
-  # Tell every connected lobby client that `name` was restored so the
-  # sidebar can move it back into the active tree without a reload.
+  # Tell every lobby client that can see `space_id` that `name` was restored, so
+  # the sidebar can move it out of the per-space "Archived" group without a
+  # reload. Broadcast for each agent in the restored subtree (the restore walks
+  # the whole archived subtree), matching `broadcast_agent_archived/2`.
+  #
+  # The frame rides the per-space topic (#41) like every other lifecycle frame:
+  # a restore names an agent, and only clients that can see the space should
+  # learn its name. It used to go to the shared `"lobby"` topic, which told every
+  # connected user about a space they may not see.
   defp broadcast_agent_unarchived(space_id, name) do
-    NestWeb.Endpoint.broadcast("lobby", "agent:unarchived", %{
+    Broadcasts.agent_unarchived(space_id, %{
       "space_id" => space_id,
       "name" => name
     })
