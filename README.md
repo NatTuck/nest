@@ -1,44 +1,34 @@
 # Nest
 
-## System dependencies
+## How to Install
 
-`scripts/install-deps.sh` installs everything the build needs from the
-system side: the Erlang/OTP 27 build prerequisites, Postgres (server plus
-a login role for the current user), a working `bwrap`, and the usual
-tooling. Supported targets are Ubuntu 24.04/26.04, Linux Mint 22.x and
-Debian 13; anything else is refused up front.
+First, clone this repo and work from your checkout directory.
 
-```sh
+For Debian / Ubuntu / Mint:
+
+```bash
 sudo bash scripts/install-deps.sh
 ```
 
-It is safe to re-run, and `--dry-run` prints what it would do without
-doing it. The language runtimes come from mise (`.tool-versions`), so run
-`mise install` afterwards.
+For other distros, look at that script for the package list to
+install.
 
-## Development Server
+Install mise: https://mise.jdx.dev/, then `mise install`
 
-To start your Phoenix server:
+Run `mix setup` to install and setup dependencies
 
-* Run `mix setup` to install and setup dependencies
-* Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
+Start Phoenix endpoint with `mix phx.server` or inside IEx with `iex -S mix phx.server`
 
 Now you can visit [`localhost:4000`](http://localhost:4000) from your browser.
 
-## Migrations
+## Updates
 
-**Run migrations at boot, or with the server stopped.** `Nest.Application`
-starts `Ecto.Migrator` before `Nest.Agents.Supervisor`, so in a release
-(where migrations are not skipped) every migration completes before any
-agent process exists. That ordering is load-bearing for data migrations that
-rewrite agent state: a running agent keeps its name in memory and resolves
-its own row by name on every write, so a migration such as
-`20261011000000_sanitize_agent_names` — which renames `agents` rows in place
-— applied against a *live* server desynchronizes those agents (their
-messages stop persisting) until they are restarted.
+```bash
+git pull
+bash scripts/update.sh
+# then start the server
+```
 
-In development the boot-time migrator is skipped, so `mix ecto.migrate` is a
-manual step: stop `mix phx.server` first (or expect to restart it after).
 
 ## License
 

@@ -42,6 +42,8 @@ naturally with the current work stream.
 branch that will produce one remote PR to review and merge.
 - If that work can be broken up, use local worktrees and then merge that work
 into our PR branch locally.
+- DO NOT CREATE EXTRA ISSUES OR PULL REQUESTS WITHOUT EXPLICIT HUMAN
+CONFIRMATION. Typically, we solve everything we can in the single current PR.
 
 ## Project Design
 
