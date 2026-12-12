@@ -34,6 +34,7 @@ defmodule NestWeb.LobbyChannel.AgentClone do
   require Logger
 
   alias Nest.Agents
+  alias Nest.Agents.Agent.Config
   alias NestWeb.ErrorPayload
   alias NestWeb.LobbyChannel.Authz
 
@@ -70,16 +71,44 @@ defmodule NestWeb.LobbyChannel.AgentClone do
     end
   end
 
-  # A clone can be refused for reasons the client has no wording for — the depth
-  # cap, a `"none"` space's name collision, an agent that is mid-stop. They are
-  # one code on the wire, and the reason is named in the message so the user can
-  # report it and the log can be grepped for it: `clone_failed` alone would leave
-  # both halves of that with nothing.
+  # A clone can be refused for reasons the client has no wording for. Two of them
+  # are things a person can act on or at least understand, so they get a sentence
+  # here — the clone path's own, not the spawn dialog's — and everything else is
+  # one code on the wire with its tag in the sentence. The reason in full goes to
+  # the log either way: `clone_failed` alone would leave the user with nothing to
+  # report and the operator with nothing to grep for.
   defp clone_failed(reason) do
     Logger.warning("clone_agent refused: #{inspect(reason)}")
 
-    %{"reason" => "clone_failed", "message" => "The clone could not be created (#{tag(reason)})."}
+    %{"reason" => "clone_failed", "message" => wording(reason)}
   end
+
+  # `Nest.Agents.Agent.SubAgent` refuses a spawn that would sit deeper than the
+  # tree allows. The agent itself is fine — that is the part worth saying, because
+  # the alternative reading of this refusal is that the agent is broken.
+  defp wording(:max_depth_reached) do
+    "An agent at the deepest level this tree allows (#{Config.configured_max_depth()}) " <>
+      "cannot be cloned: the clone would be one level deeper. The agent itself is fine."
+  end
+
+  # A `"none"`-space clone takes a generated name, and such a space's agents live
+  # at `/tmp/<name>` in the host's one `/tmp` — so the name can collide with
+  # another live agent's directory (`PreSpawn` refuses it there). The name is
+  # generated, so trying again picks a different one; the sentence says so rather
+  # than asking the user to invent a name this action never took.
+  defp wording({:scratch_name_in_use, space}) do
+    "The name picked for the clone is already used by a live agent in space " <>
+      "#{inspect(space)}. Spaces on the \"none\" sandbox backend share the host /tmp, " <>
+      "so agent names must be unique across them. Try again and a different name is picked."
+  end
+
+  defp wording({:scratch_path_taken, path}) do
+    "The name picked for the clone's scratch directory is already taken on the server " <>
+      "by something that is not this space's: #{path}. " <>
+      "Try again and a different name is picked."
+  end
+
+  defp wording(reason), do: "The clone could not be created (#{tag(reason)})."
 
   defp tag(reason) when is_atom(reason), do: Atom.to_string(reason)
   defp tag(reason), do: inspect(reason)

@@ -149,31 +149,45 @@ defmodule NestWeb.LobbyChannel.CloneAgentTest do
                    500
     end
 
-    test "a refusal the server cannot word is clone_failed, naming the reason", %{
+    test "a refusal it can word says so, and one it cannot names its tag", %{
       socket: socket,
       space_id: space_id,
       name: name
     } do
-      # The depth cap and a `"none"` space's name collision are the real ones;
-      # both are one code on the wire, and the message names the reason so the
-      # user can report it and the log can be grepped for it.
-      Mimic.stub(Nest.Agents, :clone_agent, fn _space, _name, _index ->
-        {:error, :max_depth_reached}
-      end)
+      # Two of the reasons a clone can be refused are things a person can act on
+      # or at least understand: the depth cap (the agent itself is fine — the
+      # clone would be one level deeper) and a `"none"` space's name collision
+      # (the name is generated, so retrying picks another). The rest are one code
+      # on the wire with the tag in the sentence, and the whole reason in the log
+      # line for either half of the report to use.
+      cases = [
+        {:max_depth_reached, ~r/deepest level this tree allows \(\d+\)/},
+        {{:scratch_name_in_use, "other-space"},
+         ~r/already used by a live agent in space "other-space"/},
+        {{:scratch_path_taken, "/tmp/taken-by-something-else"},
+         ~r{/tmp/taken-by-something-else}},
+        {:stopping, ~r/\(stopping\)/}
+      ]
 
-      Mimic.allow(Nest.Agents, self(), socket.channel_pid)
-
-      log =
-        capture_log(fn ->
-          assert_reply push(socket, "clone_agent", payload(space_id, name, 0)),
-                       :error,
-                       %{"reason" => "clone_failed", "message" => message},
-                       500
-
-          assert message =~ "max_depth_reached"
+      for {reason, expected} <- cases do
+        Mimic.stub(Nest.Agents, :clone_agent, fn _space, _name, _index ->
+          {:error, reason}
         end)
 
-      assert log =~ "clone_agent refused: :max_depth_reached"
+        Mimic.allow(Nest.Agents, self(), socket.channel_pid)
+
+        log =
+          capture_log(fn ->
+            assert_reply push(socket, "clone_agent", payload(space_id, name, 0)),
+                         :error,
+                         %{"reason" => "clone_failed", "message" => message},
+                         500
+
+            assert message =~ expected
+          end)
+
+        assert log =~ "clone_agent refused: #{inspect(reason)}"
+      end
     end
 
     test "a malformed payload is refused", %{socket: socket, space_id: space_id} do
