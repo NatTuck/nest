@@ -71,6 +71,32 @@ export async function boxOf(locator: Locator) {
 }
 
 /**
+ * Choose the e2e model from a model `<select>`.
+ *
+ * Located by the text a user reads and then selected by its own `value`, rather
+ * than by handing the bare model name to `selectOption`. An option's label is
+ * `"<name> (<provider>)"` (`modelLabel`) and its value is
+ * `"<provider>/<name>"` (`modelRef`), so `selectOption("stub-model")` matches
+ * neither: it waits for an option that never appears, and the failure surfaces
+ * as the whole suite hitting the 30 s test timeout with the form still reading
+ * "Choose a model...". Reading the value off the option whose text names the
+ * model keeps this working however the label is formatted — which is the part
+ * that changes.
+ */
+async function selectModel(select: Locator) {
+  const value = await select
+    .locator("option", { hasText: MODEL })
+    .first()
+    .getAttribute("value");
+
+  if (value === null) {
+    throw new Error(`no option in ${select} names the ${MODEL} model`);
+  }
+
+  await select.selectOption(value);
+}
+
+/**
  * Fill the New Space form and land on the new space's page.
  *
  * Returns the space's slug, which is derived from the name on the server. The
@@ -89,7 +115,7 @@ export async function createSpace(page: Page, name: string): Promise<string> {
 
   await page.getByLabel("Space Name").fill(name);
   await page.getByLabel("Select Blueprint").selectOption({ label: "Chat" });
-  await page.getByLabel("Select Model").selectOption(MODEL);
+  await selectModel(page.getByLabel("Select Model"));
   await page.getByLabel("Workspace Path").fill(workspaceDir(name));
   await page.getByRole("button", { name: "Create Space" }).click();
 
@@ -122,7 +148,7 @@ export async function spawnAgent(page: Page, name: string): Promise<void> {
   ).toHaveCount(1);
 
   await dialog.getByLabel("Name").fill(name);
-  await dialog.getByLabel("Model").selectOption(MODEL);
+  await selectModel(dialog.getByLabel("Model"));
   await dialog.getByRole("button", { name: "Spawn", exact: true }).click();
 
   await expect(page.getByText(`Spawned ${name}.`)).toBeVisible();
