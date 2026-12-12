@@ -414,7 +414,9 @@ defmodule Nest.Agents.Agent.PreSpawn do
   @doc """
   Build a child agent's attrs from a parent state and the
   clone instruction. Pure data shaping — no DB writes, no
-  spawning.
+  spawning; the one read is the archived-prefix projection
+  (`Nest.Agents.Agent.ManualFork.archived_summary/2`), which
+  the clone inherits with the rows it shares.
 
   The caller (the supervisor's `start_agent_with_parent/2`)
   provides:
