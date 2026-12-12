@@ -17,12 +17,6 @@ defmodule Nest.Agents do
   alias Nest.Persistence
   alias Nest.Vocations
 
-  # How long a manual spawn or clone waits for the agent it is asked of. The same
-  # bound `ToolLoop` uses for the same call (`:spawn_agent_request`): it covers a
-  # DB insert, a process start and a registry entry, and it is a backstop rather
-  # than an expectation.
-  @spawn_request_timeout 30_000
-
   @doc """
   Creates a new agent with the given model in `space_id`.
 
@@ -338,7 +332,7 @@ defmodule Nest.Agents do
     opts = %{clone_context: true, fork_at: index, query: ""}
 
     with_agent(space_id, name, fn pid ->
-      GenServer.call(pid, {:spawn_agent_request, self(), opts}, @spawn_request_timeout)
+      GenServer.call(pid, {:spawn_agent_request, self(), opts}, Agent.spawn_request_timeout())
     end)
   end
 

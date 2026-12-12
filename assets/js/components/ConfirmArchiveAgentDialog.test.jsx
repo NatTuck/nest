@@ -84,29 +84,69 @@ describe("ConfirmArchiveAgentDialog", () => {
   });
 
   it("keeps the dialog open with the server's refusal on screen", () => {
+    // The refusals this dialog can really receive, and what each one says. A
+    // reason the client has no sentence for is rendered from the server's own
+    // `message` rather than as a bare code.
+    const cases = [
+      [
+        "shared_read_only",
+        { reason: "shared_read_only" },
+        /shared with you — you can read it, but not archive it/i,
+      ],
+      [
+        "unknown_error",
+        { reason: "unknown_error", message: "Something specific." },
+        "Something specific.",
+      ],
+    ];
+
+    for (const [label, reply, expected] of cases) {
+      archiveAgent.mockImplementation((_name, _spaceId, _onOk, onError) =>
+        onError(reply),
+      );
+
+      const { props, unmount } = renderDialog();
+      confirm();
+
+      expect(screen.getByRole("alert"), label).toHaveTextContent(expected);
+      expect(props.onClose, label).not.toHaveBeenCalled();
+
+      unmount();
+    }
+  });
+
+  it("does not carry a refusal or an in-flight push into the next opening", () => {
+    // The tree renders one of these per active row and keeps it mounted, so
+    // nothing resets this state by itself. Both halves are covered here because
+    // they are the same claim — a fresh opening starts clean — and they need
+    // different replies to reach: an error reply clears `archiving` on its own,
+    // while a push whose reply never arrived (a socket dropped mid-send) is the
+    // only way `archiving` stays true, and while it is true Cancel, Escape and
+    // the backdrop are all disabled.
+    const { rerender, props } = renderDialog();
+
+    const reopen = () => {
+      rerender(<ConfirmArchiveAgentDialog {...props} open={false} />);
+      rerender(<ConfirmArchiveAgentDialog {...props} open={true} />);
+    };
+
     archiveAgent.mockImplementation((_name, _spaceId, _onOk, onError) =>
       onError({ reason: "shared_read_only" }),
     );
 
-    const { props } = renderDialog();
     confirm();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
 
-    // A shared agent can be read but not disposed of; the sentence says which.
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      /shared with you — you can read it, but not archive it/i,
-    );
-    expect(props.onClose).not.toHaveBeenCalled();
-  });
+    reopen();
+    expect(screen.queryByRole("alert")).toBeNull();
 
-  it("words a refusal it has no sentence for from the server's own message", () => {
-    archiveAgent.mockImplementation((_name, _spaceId, _onOk, onError) =>
-      onError({ reason: "unknown_error", message: "Something specific." }),
-    );
-
-    renderDialog();
+    archiveAgent.mockImplementation(() => {});
     confirm();
+    expect(screen.getByRole("button", { name: /archiving/i })).toBeDisabled();
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Something specific.");
+    reopen();
+    expect(screen.getByRole("button", { name: "Archive" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
   it("does not archive twice while the first push is in flight", () => {

@@ -23,9 +23,9 @@ defmodule NestWeb.LobbyChannel.AgentArchive do
 
   ## Who may do either
 
-  The agent's owner, and a user who can see it because it is shared — the same
-  `Authz.authorize_owner_or_shared/3` pair every agent mutation uses. A shared
-  caller is answered `shared_read_only`: sharing an agent makes it readable, not
+  Only the agent's owner. A caller who can see it because it is shared passes the
+  same `Authz.authorize_owner_or_shared/3` check every agent mutation uses, and is
+  then answered `shared_read_only` — sharing makes an agent readable, not
   disposable.
 
   ## The announcements

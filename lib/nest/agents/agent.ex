@@ -110,6 +110,22 @@ defmodule Nest.Agents.Agent do
   # Client API
 
   @doc """
+  How long a caller may wait for a `{:spawn_agent_request, _, opts}` call.
+
+  It bounds the *request*, not the child's answer: the outcome goes to the
+  parent's own inbox and never blocks the caller, so this covers a DB insert, a
+  process start and a registry entry, and it is a backstop rather than an
+  expectation.
+
+  One definition because three callers make that same call — the `agents-spawn`
+  tool worker (`ToolLoop`), the batch coordinator, and a manual clone
+  (`Nest.Agents.clone_agent/3`) — and a bound that drifted between them would
+  make one path time out where another waits.
+  """
+  @spec spawn_request_timeout() :: pos_integer()
+  def spawn_request_timeout, do: 30_000
+
+  @doc """
   Starts an agent process with the given attributes.
 
   Required keys:

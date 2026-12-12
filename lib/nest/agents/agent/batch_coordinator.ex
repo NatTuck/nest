@@ -77,8 +77,11 @@ defmodule Nest.Agents.Agent.BatchCoordinator do
   alias Nest.Agents.Agent.SubAgentResults
   alias Nest.Messages.ToolCall
 
-  # Spawn and abandon requests are local GenServer calls into the parent; a
-  # generous but finite bound so a wedged parent cannot hang the batch forever.
+  # Bound for the `abandon` request below — a local GenServer call into the
+  # parent, given a generous but finite bound so a wedged parent cannot hang the
+  # batch forever. The *spawn* request's bound is not here: it is
+  # `Nest.Agents.Agent.spawn_request_timeout/0`, shared with `ToolLoop` and the
+  # manual clone.
   @call_timeout_ms 30_000
 
   @doc """
@@ -362,7 +365,9 @@ defmodule Nest.Agents.Agent.BatchCoordinator do
   # ---- plumbing ----
 
   defp spawn_child(parent, opts) do
-    case GenServer.call(parent, {:spawn_agent_request, self(), opts}, @call_timeout_ms) do
+    timeout = Agent.spawn_request_timeout()
+
+    case GenServer.call(parent, {:spawn_agent_request, self(), opts}, timeout) do
       {:ok, spawned_name} -> {:ok, spawned_name}
       {:error, reason} -> {:error, reason}
     end

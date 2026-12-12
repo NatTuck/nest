@@ -18,10 +18,10 @@ defmodule NestWeb.LobbyChannel.AgentClone do
 
   ## Who may clone
 
-  The agent's owner, and a user who can see it because it is shared — the same
-  `Authz.authorize_owner_or_shared/3` pair every agent mutation uses. A shared
-  caller is answered `shared_read_only`, exactly as `archive_agent` answers one:
-  a shared agent is readable, and cloning it would make a private copy of it.
+  Only the agent's owner. A caller who can see it because it is shared passes the
+  same `Authz.authorize_owner_or_shared/3` check every agent mutation uses, and is
+  then answered `shared_read_only` — sharing makes an agent readable, not
+  copyable, and a clone of a shared agent would be a private copy of it.
 
   ## The announcement
 

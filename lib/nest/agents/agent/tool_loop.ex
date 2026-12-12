@@ -43,12 +43,6 @@ defmodule Nest.Agents.Agent.ToolLoop do
   alias Nest.Models
   alias Nest.Sandbox.ShellJobs
 
-  # How long the spawn *request* itself may take: it creates the child process
-  # and its rows, and delivers the query — it is not a wait for the child's
-  # answer, which never blocks this worker. Generous because it is a GenServer
-  # call into the parent, which serializes it against the parent's other work.
-  @spawn_request_timeout 30_000
-
   # Cap for the `agents-list` tool result. A space with many
   # agents could produce a huge serialized list; truncating
   # keeps the tool output within a reasonable context cost.
@@ -186,7 +180,7 @@ defmodule Nest.Agents.Agent.ToolLoop do
     case GenServer.call(
            parent_via_tuple,
            {:spawn_agent_request, self(), opts},
-           @spawn_request_timeout
+           Nest.Agents.Agent.spawn_request_timeout()
          ) do
       {:ok, spawned_name} ->
         build_tool_result(tc, "agents-spawn", spawn_confirmation(spawned_name, opts.query))

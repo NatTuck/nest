@@ -16,7 +16,7 @@
  * the rows whether or not this dialog is still open.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { archiveAgent } from "../channels";
 import { describeArchiveError } from "../utils/chatErrors";
@@ -24,6 +24,23 @@ import { describeArchiveError } from "../utils/chatErrors";
 export function ConfirmArchiveAgentDialog({ open, name, spaceId, onClose }) {
   const [archiving, setArchiving] = useState(false);
   const [error, setError] = useState(null);
+
+  // Each opening starts from a clean slate. The tree renders one of these per
+  // active row and keeps it mounted — `open` only decides what it returns — so
+  // without this a refusal would still be on screen the next time the dialog is
+  // opened, attributed to an attempt the user has not made yet. `archiving` is
+  // the worse half: a push whose reply never arrived (a socket dropped mid-send)
+  // leaves it `true`, and while it is true Cancel, Escape and the backdrop are
+  // all disabled, so the modal cannot be dismissed at all.
+  //
+  // Keyed on `open` alone: a lobby frame that replaces this row's agent while
+  // the dialog is open must not wipe a refusal the user is reading.
+  useEffect(() => {
+    if (!open) return;
+
+    setArchiving(false);
+    setError(null);
+  }, [open]);
 
   if (!open) {
     return null;

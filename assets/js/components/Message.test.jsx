@@ -731,8 +731,6 @@ describe("Message clone control (#238)", () => {
       ).toBeNull();
       stop();
     }
-
-    onClone.mockClear();
   });
 
   it("is not offered on a streaming row", () => {

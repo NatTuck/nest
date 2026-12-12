@@ -38,7 +38,7 @@ defmodule Nest.Agents.Agent.ManualFork do
   ## The archived prefix
 
   The clone inherits the rows at or below its boundary from the parent, so the
-  facts about them (`archived_summary/3`) are the parent's at that boundary —
+  facts about them (`archived_summary/2`) are the parent's at that boundary —
   read as the projection `Nest.Persistence.Messages.archived_summary/3` exposes,
   not decoded. That is what lets `Nest.Agents.Agent.Init` see the inherited
   system row and leave a clone whose boundary is above index 0 unrenumbered.
@@ -119,14 +119,19 @@ defmodule Nest.Agents.Agent.ManualFork do
   end
 
   # The fork point is above the parent's boundary, so the prefix is a slice of
-  # what the parent is running. `ChatState.messages` holds exactly the rows above
-  # the boundary and never a compaction marker — a marker *is* the new boundary,
-  # so it lands on the archived side (`MessageAppender.append_marker/2`).
+  # what the parent is running. The filter is bounded on both sides on purpose:
+  # `ChatState.messages` holds exactly the rows above the boundary and never a
+  # compaction marker (a marker *is* the new boundary, so it lands on the
+  # archived side — `MessageAppender.append_marker/2`), but saying so here makes
+  # the slice self-consistent rather than dependent on that invariant holding.
   defp live_prefix(parent_state, index) do
     chat = parent_state.chat_state
+    boundary = chat.last_compaction_index
 
-    {chat.last_compaction_index, chat.compaction_count,
-     Enum.filter(chat.messages, fn {_role, %{index: at}} -> at <= index end)}
+    {boundary, chat.compaction_count,
+     Enum.filter(chat.messages, fn {_role, %{index: at}} ->
+       at > boundary and at <= index
+     end)}
   end
 
   # The fork point is at or below the parent's boundary, so the parent no longer
