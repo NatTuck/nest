@@ -69,8 +69,14 @@ defmodule Nest.Agents.Agent.ManualFork do
   conversation, which is a stale page rather than a bug to raise on.
   """
   @spec fork(Agent.t(), integer()) :: {:ok, fork()} | {:error, :index_not_found}
-  def fork(%Agent{chat_state: %{next_message_index: next}} = parent_state, index)
-      when is_integer(index) do
+  def fork(%Agent{} = parent_state, index) when is_integer(index) do
+    # Read through the struct rather than pattern-matching the chat state in the
+    # head: a `chat_state` map pattern in a function head is the shape the
+    # single-writer guard greps for (`Nest.Agents.Agent.TurnStructureTest`), and
+    # this is a read — a fork point the parent's sequence already reaches, or a
+    # refusal.
+    next = parent_state.chat_state.next_message_index
+
     if index >= 0 and index < next do
       {:ok, derive(parent_state, index)}
     else

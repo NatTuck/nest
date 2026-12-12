@@ -164,8 +164,7 @@ defmodule NestWeb.LobbyChannel.CloneAgentTest do
         {:max_depth_reached, ~r/deepest level this tree allows \(\d+\)/},
         {{:scratch_name_in_use, "other-space"},
          ~r/already used by a live agent in space "other-space"/},
-        {{:scratch_path_taken, "/tmp/taken-by-something-else"},
-         ~r{/tmp/taken-by-something-else}},
+        {{:scratch_path_taken, "/tmp/taken-by-something-else"}, ~r{/tmp/taken-by-something-else}},
         {:stopping, ~r/\(stopping\)/}
       ]
 
