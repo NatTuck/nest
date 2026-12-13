@@ -19,7 +19,7 @@
  * say, and it gets its own wording rather than nothing — "we were not told" must
  * never render as "nothing is missing".
  *
- * What the line reports — which providers did not settle, and how — is one
+ * What the line reports — which providers are missing, and how — is one
  * finished scan's outcome, and it stays true until the next rescan starts, which
  * is what clears it: nothing retracts it sooner. The claim it makes about the
  * list on screen is only about that scan's payload ("may be incomplete"), so it
