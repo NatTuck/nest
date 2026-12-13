@@ -259,13 +259,21 @@ defmodule NestWeb.LobbyChannel.ProvidersTest do
         assert_reply ref, :error, %{"reason" => "invalid_payload"}
       end
 
+      # The `:ok` push is this file's slow path — a write, a re-read through
+      # `DotConfig.load/0`, and a broadcast before the reply — so the rescan is
+      # stubbed and the bound is the file's own for it (see the first `:ok`
+      # test). Left real, `rescan/0` is a `GenServer.call` into the one
+      # `Nest.Models` process, whose latency is whatever the rest of the suite
+      # happens to be doing.
+      Mimic.expect(Nest.Models, :rescan, fn -> :ok end)
+
       # A free-text level is accepted and persisted verbatim.
       ref =
         push(socket, "save_providers", %{
           "providers" => [%{"name" => "acme", "default_thinking_effort" => "turbo"}]
         })
 
-      assert_reply ref, :ok, %{}
+      assert_reply ref, :ok, %{}, 1_000
 
       # A non-boolean `probe_multimodal` is a typo, not an opt-out: it raises
       # (as the TOML parser does) rather than being coerced to `false` and

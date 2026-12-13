@@ -458,7 +458,17 @@ defmodule Nest.ProjectConfig do
   # backends do, identically. A backend that binds nothing has nothing to mask
   # with (see the moduledoc's Gating section).
   defp protected_entries(workspace) do
-    ws = canonical_ws(workspace)
+    # Canonicalised here rather than memoised: `FSPath.canonical/1` is one
+    # `lstat` per component, plus one `realpath` fork when a component is a
+    # symlink — the case the memo was written for. That fork is affordable where
+    # this runs: caps resolve per turn and per tool call, and a per-tool-call
+    # resolution already sits beside a full sandbox spawn
+    # (`Nest.Sandbox.stat/4`). The memo was a process-global ETS row keyed on
+    # the workspace string, with no invalidation point — a workspace re-pointed
+    # at a different symlink target mid-session kept masking `.nest` and
+    # `AGENTS.md` at the *old* path, while `Binds.workspace_bind/2` followed the
+    # new one.
+    ws = FSPath.canonical(workspace)
     names = [Nest.ConfigFile.nest_name(), Nest.ConfigFile.agents_md_name()]
     Enum.flat_map(names, &protected_entry(Path.join(ws, &1)))
   end
@@ -478,56 +488,9 @@ defmodule Nest.ProjectConfig do
     end
   end
 
-  # The canonical-workspace memo's table. (The `.nest` parse has its own cache,
-  # keyed on the file's bytes, in `Nest.ParseCache`.)
-  @cache_table :nest_project_config_cache
-
-  defp cache_table do
-    case :ets.whereis(@cache_table) do
-      :undefined ->
-        try do
-          :ets.new(@cache_table, [:named_table, :public, read_concurrency: true])
-        rescue
-          ArgumentError -> @cache_table
-        end
-
-      _ ->
-        @cache_table
-    end
-  end
-
-  @doc """
-  Create the canonical-workspace memo's table, if it is not there already.
-
-  Called from `Nest.Application.start/2` so the table is owned by the application
-  rather than by whichever process needed it first. It used to be created lazily
-  by the first reader — usually an agent composing a prompt — so stopping that
-  agent deleted the table and a concurrent reader crashed on `:ets.lookup` with
-  "the table identifier does not refer to an existing ETS table". `cache_table/0`
-  keeps its lazy fallback for a caller outside a running application.
-  """
-  @spec init_cache() :: :ok
-  def init_cache do
-    _ = cache_table()
-    :ok
-  end
-
-  # `FSPath.canonical/1` resolves the path against the filesystem (one `lstat`
-  # per component, plus `realpath` when a symlink makes it necessary); cache the
-  # result per workspace so per-message caps resolution doesn't repeat that walk.
-  defp canonical_ws(workspace) do
-    key = {:workspace, workspace}
-
-    case :ets.lookup(cache_table(), key) do
-      [{_, canonical}] ->
-        canonical
-
-      [] ->
-        canonical = FSPath.canonical(workspace)
-        :ets.insert(cache_table(), {key, canonical})
-        canonical
-    end
-  end
+  # The `.nest` parse has its own cache, keyed on the file's bytes, in
+  # `Nest.ParseCache` — content-keyed, so it cannot go stale. Nothing else about
+  # a project's config is cached.
 
   @doc """
   `mkdir_p` project-mount backing dirs before the sandbox starts: `tmp` sources

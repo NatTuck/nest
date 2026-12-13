@@ -24,6 +24,27 @@ defmodule Nest.ParseCache do
   @table :nest_parse_cache
 
   @doc """
+  Create the cache's table if it is not there already.
+
+  Called from `Nest.Application.start/2` so the table is owned by the
+  application rather than by whichever process read a config file first.
+  `table/0` creates it lazily as a fallback for a caller outside a running
+  application, and that fallback is the hazard: the owner can be short-lived —
+  `Nest.EndpointCache`'s warm-up runs in a spawned process and loads config
+  through here — so the table would die with it, and a reader between the
+  `whereis` check and the `:ets.lookup` would raise
+  `ArgumentError: the table identifier does not refer to an existing ETS table`.
+  `Nest.ProjectConfig`'s canonical-workspace memo had exactly this bug and the
+  same fix; that memo is gone because its *key* could go stale, which this
+  cache's content key cannot.
+  """
+  @spec init_table() :: :ok
+  def init_table do
+    _ = table()
+    :ok
+  end
+
+  @doc """
   The result cached for `content` under `path`, or `:miss`.
   """
   @spec fetch(Path.t(), binary()) :: {:ok, term()} | :miss

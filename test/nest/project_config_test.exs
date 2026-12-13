@@ -362,24 +362,34 @@ defmodule Nest.ProjectConfigTest do
     end
   end
 
-  test "the canonical-workspace memo's table outlives the process that first reads it", %{
-    dir: dir
-  } do
-    # The table is created by `Nest.Application.start/2`, not lazily. Created
-    # lazily it was owned by whichever process read a workspace first — usually an
-    # agent composing a prompt — so stopping that agent deleted the table and the
-    # next reader died with "the table identifier does not refer to an existing
-    # ETS table". A `Task` is the cheapest stand-in for that short-lived reader:
-    # if the table were created here it would die with the task.
+  test "caps resolve in a short-lived process, with the protected entries at the canonical path",
+       %{dir: dir} do
+    # `protected_entries/1` used to read a process-global ETS memo that the
+    # application owned, because a lazily-created table died with whichever
+    # process read a workspace first. The memo is gone: `FSPath.canonical/1` is
+    # one `lstat` per component, plus one `realpath` fork when a symlink is in
+    # the way, and a cache keyed on a path *string* has no invalidation point
+    # when that string's target changes.
     #
-    # Caps resolution, not `load/1`: a workspace with no `.nest` answers `:absent`
-    # before anything is canonicalised, so `load/1` never touches the memo. The
-    # memo is reached from `protected_entries/1` via `effective_caps/2`, and that
-    # is what has to happen in the short-lived process for this to mean anything.
-    Task.async(fn -> ProjectConfig.effective_caps(caps(), Mounts.new(dir, nil)) end)
-    |> Task.await()
+    # The `Task` is a smoke test, not a guard: the ownership crash cannot recur
+    # because there is no table to die with its creator, and a caller-owned cache
+    # reintroduced inside this call would be created *and* read within the task,
+    # so it would pass here too. The claim that does discriminate is the next
+    # one — the entries name the *canonical* workspace rather than the spelling
+    # they were given — and the symlink is what makes it discriminate: a plain
+    # directory canonicalises to itself, so it would pass either way.
+    link = Path.join(dir, "link")
+    File.ln_s!(dir, link)
 
-    assert :ets.lookup(:nest_project_config_cache, {:workspace, dir}) != []
+    assert {:ok, merged} =
+             Task.async(fn -> ProjectConfig.effective_caps(caps(), Mounts.new(link, nil)) end)
+             |> Task.await()
+
+    protected = merged["fs"]["protected"]
+
+    assert Enum.any?(protected, &(&1["path"] == Path.join(dir, ".nest")))
+    assert Enum.any?(protected, &(&1["path"] == Path.join(dir, "AGENTS.md")))
+    refute Enum.any?(protected, &String.starts_with?(&1["path"], link))
   end
 
   describe "ensure_dirs/1" do
