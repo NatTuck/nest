@@ -387,13 +387,37 @@ defmodule Nest.ChatModel do
   This is the single `/models` fetch `Nest.Models` builds both of its
   per-model caches from. Entries with no usable id are dropped; a
   failure to fetch any models returns `[]` so the caller can populate
-  only the models it found.
+  only the models it found — `list_models_with_metadata_result/1` is the
+  same fetch with the failure kept, for a caller that must tell "no
+  models" from "no answer".
   """
   @spec list_models_with_metadata(DotConfig.Provider.t()) :: [map()]
   def list_models_with_metadata(%DotConfig.Provider{} = provider) do
+    case list_models_with_metadata_result(provider) do
+      {:ok, entries} -> entries
+      {:error, _reason} -> []
+    end
+  end
+
+  @doc """
+  `list_models_with_metadata/1` with the fetch's outcome kept:
+  `{:ok, entries}` when the `/models` body came back, `{:error, reason}`
+  when it did not.
+
+  That distinction is the point. The `[]` above cannot say whether a
+  provider answered with no models or did not answer at all, and a caller
+  that maintains a catalog has to know: the first is a fact about the
+  provider, the second is a gap where a fact should be. A provider that is
+  down would otherwise look exactly like one with an empty list — its
+  models quietly dropped from the catalog, with a log line as the only
+  trace.
+  """
+  @spec list_models_with_metadata_result(DotConfig.Provider.t()) ::
+          {:ok, [map()]} | {:error, term()}
+  def list_models_with_metadata_result(%DotConfig.Provider{} = provider) do
     case fetch_models_body(provider) do
-      {:ok, body} -> model_entries_from_body(body)
-      :error -> []
+      {:ok, body} -> {:ok, model_entries_from_body(body)}
+      :error -> {:error, :models_fetch_failed}
     end
   end
 
@@ -458,9 +482,16 @@ defmodule Nest.ChatModel do
     case EndpointCache.probe_and_cache(provider) do
       {:ok, structure} ->
         case Req.get(discovery_url(structure), headers: headers) do
-          {:ok, %{status: 200, body: body}} -> {:ok, body}
-          {:ok, %{status: status}} -> log_list_status(provider, status)
-          {:error, reason} -> log_list_error(provider, reason)
+          {:ok, %{status: 200, body: body}} ->
+            {:ok, body}
+
+          {:ok, %{status: status}} ->
+            log_list_status(provider, status)
+            :error
+
+          {:error, reason} ->
+            log_list_error(provider, reason)
+            :error
         end
 
       _ ->

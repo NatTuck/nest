@@ -15,6 +15,8 @@
  *  - Renders the probe-cache panel above the provider list, requests
  *    its stats, and rescans the catalog from it (refreshing the stats
  *    a completed scan has invalidated).
+ *  - Reports a finished scan's `pending` providers, so a catalog the
+ *    scan could not complete is never presented as a whole one.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -471,7 +473,46 @@ describe("ProvidersPage", () => {
     ).toBeTruthy();
   });
 
-  it("rescans the catalog from the panel and refreshes the cache stats", async () => {
+  // The reply's `pending` and `failed` lists are the one thing that
+  // distinguishes a whole catalog from a truncated one, and the only reason the
+  // client can say so: a scan that ran out of budget or lost a provider is
+  // finished too, so the spinner clears and the button comes back either way.
+  // Each case drives the same finished rescan and differs only in what the
+  // server said and what the page therefore shows.
+  it.each([
+    {
+      name: "every provider answered",
+      reply: { scan_id: 1, pending: [], failed: [] },
+      notice: "",
+    },
+    {
+      name: "one provider did not answer",
+      reply: { scan_id: 1, pending: ["pegasus"], failed: [] },
+      notice:
+        "The scan finished, but 1 provider did not answer in time (pegasus) — the model list may be incomplete.",
+    },
+    {
+      name: "two providers failed",
+      reply: { scan_id: 1, pending: [], failed: ["pegasus", "other-auto"] },
+      notice:
+        "The scan finished, but 2 providers failed to list their models (pegasus, other-auto) — the model list may be incomplete.",
+    },
+    {
+      name: "one did not answer and one failed",
+      reply: { scan_id: 1, pending: ["pegasus"], failed: ["other-auto"] },
+      notice:
+        "The scan finished, but 1 provider did not answer in time (pegasus) and 1 provider failed to list their models (other-auto) — the model list may be incomplete.",
+    },
+    {
+      name: "the reply did not say",
+      reply: { scan_id: 1 },
+      notice:
+        "The scan finished, but its reply did not say whether any provider was missing — the model list may be incomplete.",
+    },
+  ])("rescans the catalog from the panel and refreshes the cache stats ($name)", async ({
+    reply,
+    notice,
+  }) => {
     let finishRescan;
     rescanModels.mockImplementation((onOk) => {
       finishRescan = onOk;
@@ -488,9 +529,13 @@ describe("ProvidersPage", () => {
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeDisabled();
 
+    // The live region is empty while the scan runs: the outcome is not known
+    // yet, and a stale one would describe a scan that is already over.
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+
     // A completed scan has probed whatever it had no verdict for, so
     // the panel's numbers are stale from that moment on.
-    act(() => finishRescan());
+    act(() => finishRescan(reply));
 
     await waitFor(() =>
       expect(requestProbeCacheStats).toHaveBeenCalledTimes(2),
@@ -498,6 +543,15 @@ describe("ProvidersPage", () => {
     expect(
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeEnabled();
+
+    // What the scan did not learn, if anything: two empty lists are the only
+    // reply that renders no text at all.
+    const status = screen.getByRole("status");
+    if (notice) {
+      expect(status).toHaveTextContent(notice);
+    } else {
+      expect(status).toBeEmptyDOMElement();
+    }
   });
 
   it("surfaces a rescan failure inline", async () => {

@@ -1210,7 +1210,7 @@ describe("channels", () => {
   });
 
   describe("rescanModels", () => {
-    it("pushes rescan_models over the lobby channel", async () => {
+    it("pushes rescan_models over the lobby channel and forwards the reply", async () => {
       const { rescanModels } = await import("./channels");
       setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
       joinLobby();
@@ -1220,10 +1220,25 @@ describe("channels", () => {
         assert.strictEqual(useStore.getState().models.length >= 0, true);
       });
 
+      // The reply is what says whether the scan learned everything: its
+      // `pending` list names the providers that never answered, and the pages
+      // render that. It only reaches them through this callback.
+      setNextPushResult("lobby", "rescan_models", {
+        ok: { scan_id: 9, pending: ["pegasus"] },
+      });
+
+      let reply = null;
       const capturePromise = captureNextPush("lobby", "rescan_models");
-      rescanModels();
+      rescanModels((resp) => {
+        reply = resp;
+      });
+
       const captured = await capturePromise;
       assert.deepStrictEqual(captured, {});
+
+      await vi.waitFor(() => {
+        assert.deepStrictEqual(reply, { scan_id: 9, pending: ["pegasus"] });
+      });
     });
 
     it("invokes onError when not connected to lobby", async () => {

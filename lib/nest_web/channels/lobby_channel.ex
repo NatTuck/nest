@@ -95,12 +95,15 @@ defmodule NestWeb.LobbyChannel do
     {:noreply, socket}
   end
 
-  # Terminal event for a scan. Answer every push waiting on that scan.
-  # The catalog itself already went out via `models_updated`, so there
-  # is no separate client push here.
+  # Terminal event for a scan. Answer every push waiting on that scan with what
+  # the scan achieved — `pending` (providers that never answered) and `failed`
+  # (providers whose fetch errored) — so the client can say the catalog may be
+  # incomplete instead of quietly re-enabling its button. A missing field travels
+  # as nil rather than dropping the event: an unanswered push is a permanently
+  # disabled button. The catalog itself already went out via `models_updated`.
   @impl true
-  def handle_info({:models_scan_complete, %{scan_id: scan_id}}, socket) do
-    {:noreply, answer_scan_waiters(socket, scan_id)}
+  def handle_info({:models_scan_complete, %{scan_id: scan_id} = event}, socket) do
+    {:noreply, answer_scan_waiters(socket, scan_id, event[:pending], event[:failed])}
   end
 
   # A space's agent changed status. The frame arrives on the space topic, so
@@ -298,13 +301,16 @@ defmodule NestWeb.LobbyChannel do
     }
   end
 
-  # A rescan's terminal event: answer every push waiting on that scan.
-  defp answer_scan_waiters(socket, scan_id) do
-    pending = Map.get(socket.assigns, :pending_rescan, [])
+  # A rescan's terminal event: answer every push waiting on that scan with what
+  # the scan actually achieved. `pending` and `failed` name the providers it is
+  # missing, so the reply claims nothing more than the scan settled.
+  defp answer_scan_waiters(socket, scan_id, pending, failed) do
+    waiting = Map.get(socket.assigns, :pending_rescan, [])
 
-    {matching, rest} = Enum.split_with(pending, fn {id, _ref} -> id == scan_id end)
+    {matching, rest} = Enum.split_with(waiting, fn {id, _ref} -> id == scan_id end)
 
-    Enum.each(matching, fn {_id, ref} -> reply(ref, {:ok, %{"scan_id" => scan_id}}) end)
+    outcome = %{"scan_id" => scan_id, "pending" => pending, "failed" => failed}
+    Enum.each(matching, fn {_id, ref} -> reply(ref, {:ok, outcome}) end)
 
     assign(socket, :pending_rescan, rest)
   end
