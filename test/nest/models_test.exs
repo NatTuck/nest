@@ -330,7 +330,7 @@ defmodule Nest.ModelsTest do
       # distinguishable from "one request per scan". It is injected here
       # rather than added to `test/data/config.toml` so that no other test
       # file's scan grows a provider whose `/models` URL it does not stub.
-      inject_second_provider()
+      inject_auto_provider("other-auto", "http://other-auto.local/v1")
       ModelsTestHelpers.await_models_refresh()
 
       assert_receive {:models_req_get, first}, 1_000
@@ -348,16 +348,19 @@ defmodule Nest.ModelsTest do
   end
 
   # Add an auto-models provider to the running singleton's static config,
-  # restoring the previous snapshot afterwards. The stub answers its URL.
-  # Returns the config it installed, for a caller that has to make a scan
-  # re-read it (`Models.rescan/0` loads `config.toml` again).
-  defp inject_second_provider do
+  # restoring the previous snapshot afterwards. The setup's `Req.get` stub answers
+  # a URL containing `pegasus` or `other-auto`; anything else — including a
+  # provider injected here under another name — errors, which is how a test gets
+  # a provider whose fetch fails. Returns the config it installed, for a caller
+  # that has to make a scan re-read it (`Models.rescan/0` loads `config.toml`
+  # again).
+  defp inject_auto_provider(name, base_url) do
     # allowlist: fixture — the read half of the :sys.replace_state pair
     previous = :sys.get_state(Models, 1_000).static_config
 
     provider = %Nest.DotConfig.Provider{
-      name: "other-auto",
-      base_url: "http://other-auto.local/v1",
+      name: name,
+      base_url: base_url,
       api_key: "test",
       protocol: "openai",
       auto_models: true,
@@ -367,7 +370,7 @@ defmodule Nest.ModelsTest do
 
     static_config = %{
       previous
-      | providers: Map.put(previous.providers, "other-auto", provider)
+      | providers: Map.put(previous.providers, name, provider)
     }
 
     replace_state(Models, fn state -> %{state | static_config: static_config} end)
@@ -387,7 +390,7 @@ defmodule Nest.ModelsTest do
       # that read — and it returns the scan id, which is what makes the
       # terminal event below unambiguous (the setup's own scan left one in this
       # process's mailbox).
-      config = inject_second_provider()
+      config = inject_auto_provider("other-auto", "http://other-auto.local/v1")
       Nest.DotConfig |> stub(:load, fn -> {:ok, config} end)
 
       Phoenix.PubSub.subscribe(Nest.PubSub, "models")
@@ -423,16 +426,51 @@ defmodule Nest.ModelsTest do
 
       assert_receive {:models_updated, _payload}, 1_000
 
-      # `pending: []` is the half of the event that says the catalog is whole:
-      # every auto-provider answered, so nothing is missing from the payload.
-      assert_receive {:models_scan_complete, %{scan_id: ^scan_id, models: models, pending: []}},
-                     1_000
+      # `pending: []` says every provider settled; `failed: []` says none of them
+      # settled by failing. Together they are the only completion that claims
+      # the payload is the whole catalog.
+      assert_receive {:models_scan_complete,
+                      %{scan_id: ^scan_id, models: models, pending: [], failed: []}},
+                     500
 
       assert is_integer(scan_id)
       assert Enum.any?(models, &(&1["name"] == "MiniMax-M3"))
 
       # Exactly one terminal event per scan.
       refute_receive {:models_scan_complete, %{scan_id: ^scan_id}}, 0
+
+      Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")
+    end
+
+    test "names a provider whose /models fetch failed, and only that one" do
+      # A provider that is *down* is not a provider with no models. Its fetch
+      # errors, `drop_provider/2` clears what it used to contribute, and its
+      # models vanish from the catalog — so without `failed` this completion is
+      # indistinguishable from a clean one and the only trace is a server log
+      # line. The provider here is injected rather than added to
+      # `test/data/config.toml`, whose URLs every other test file's scan would
+      # then have to stub.
+      config = inject_auto_provider("dead-auto", "http://dead-auto.local/v1")
+      Nest.DotConfig |> stub(:load, fn -> {:ok, config} end)
+
+      Phoenix.PubSub.subscribe(Nest.PubSub, "models")
+
+      log =
+        capture_log(fn ->
+          scan_id = Models.rescan()
+
+          # Pinned to this scan's id: the setup's own completion may still be in
+          # this mailbox, and `assert_receive` skips what does not match.
+          assert_receive {:models_scan_complete, %{scan_id: ^scan_id} = event}, 500
+
+          # Every provider settled, and one of them settled by failing: an empty
+          # `pending` beside a non-empty `failed` is a catalog missing a provider.
+          assert event.pending == []
+          assert event.failed == ["dead-auto"]
+        end)
+
+      # The event reports the failure; the log still records why.
+      assert log =~ "provider dead-auto failed"
 
       Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")
     end
@@ -447,11 +485,13 @@ defmodule Nest.ModelsTest do
       # Driven through `handle_info/2` with a hand-built scan, the way
       # `Nest.ModelsRescanTest` drives the rest of the state machine: the live
       # scan's deadline is a wall-clock timer, and what is under test is the
-      # event, not how long a scan takes. `announce_complete/3` runs in this
-      # process, so the broadcast lands in this process's own mailbox.
+      # event, not how long a scan takes. `announce_complete/4` runs in this
+      # process, so the broadcast lands in this process's own mailbox — which is
+      # why no timeout is needed below: it is already there.
       scan = %{
         id: 987_654_321,
         pending: MapSet.new(["stuck-b", "stuck-a"]),
+        failed: MapSet.new(),
         auto_models: %{},
         context_limits: %{},
         timer: nil,
@@ -475,8 +515,12 @@ defmodule Nest.ModelsTest do
 
       # Sorted, so the client's message lists the same order every time.
       assert_receive {:models_scan_complete,
-                      %{scan_id: 987_654_321, models: [], pending: ["stuck-a", "stuck-b"]}},
-                     1_000
+                      %{
+                        scan_id: 987_654_321,
+                        models: [],
+                        pending: ["stuck-a", "stuck-b"],
+                        failed: []
+                      }}
 
       Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")
     end

@@ -442,10 +442,10 @@ export function suggestSpaceName(onOk) {
 /**
  * Request a server-side rescan of the model catalog.
  *
- * `onOk` receives the server's reply: `{ scan_id, pending }`, where `pending`
- * names the providers that never answered. The scan is finished either way —
- * the button must be re-enabled — but a non-empty `pending` means the catalog
- * it produced may be missing models.
+ * `onOk` receives the server's reply: `{ scan_id, pending, failed }`. The scan
+ * is finished either way — the button must be re-enabled — but `pending` names
+ * the providers that never answered and `failed` the ones whose fetch errored,
+ * and either means the catalog it produced may be missing models.
  */
 export function rescanModels(onOk, onError) {
   if (!lobbyChannel) {

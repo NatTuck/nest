@@ -473,34 +473,41 @@ describe("ProvidersPage", () => {
     ).toBeTruthy();
   });
 
-  // The reply's `pending` list is the one thing that distinguishes a whole
-  // catalog from a truncated one, and it is the only reason the client can say
-  // so: a scan that ran out of budget is finished too, so the spinner clears and
-  // the button comes back either way. Each case drives the same finished rescan
-  // and differs only in what the server said and what the page therefore shows.
+  // The reply's `pending` and `failed` lists are the one thing that
+  // distinguishes a whole catalog from a truncated one, and the only reason the
+  // client can say so: a scan that ran out of budget or lost a provider is
+  // finished too, so the spinner clears and the button comes back either way.
+  // Each case drives the same finished rescan and differs only in what the
+  // server said and what the page therefore shows.
   it.each([
     {
       name: "every provider answered",
-      reply: { scan_id: 1, pending: [] },
-      notice: null,
+      reply: { scan_id: 1, pending: [], failed: [] },
+      notice: "",
     },
     {
       name: "one provider did not answer",
-      reply: { scan_id: 1, pending: ["pegasus"] },
+      reply: { scan_id: 1, pending: ["pegasus"], failed: [] },
       notice:
-        "The scan finished, but 1 provider did not answer in time (pegasus)",
+        "The scan finished, but 1 provider did not answer in time (pegasus) — the model list may be incomplete.",
     },
     {
-      name: "two providers did not answer",
-      reply: { scan_id: 1, pending: ["pegasus", "other-auto"] },
+      name: "two providers failed",
+      reply: { scan_id: 1, pending: [], failed: ["pegasus", "other-auto"] },
       notice:
-        "The scan finished, but 2 providers did not answer in time (pegasus, other-auto)",
+        "The scan finished, but 2 providers failed to list their models (pegasus, other-auto) — the model list may be incomplete.",
+    },
+    {
+      name: "one did not answer and one failed",
+      reply: { scan_id: 1, pending: ["pegasus"], failed: ["other-auto"] },
+      notice:
+        "The scan finished, but 1 provider did not answer in time (pegasus) and 1 provider failed to list their models (other-auto) — the model list may be incomplete.",
     },
     {
       name: "the reply did not say",
       reply: { scan_id: 1 },
       notice:
-        "The scan finished, but its reply did not say which providers answered",
+        "The scan finished, but its reply did not say which providers answered — the model list may be incomplete.",
     },
   ])("rescans the catalog from the panel and refreshes the cache stats ($name)", async ({
     reply,
@@ -522,6 +529,10 @@ describe("ProvidersPage", () => {
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeDisabled();
 
+    // The live region is empty while the scan runs: the outcome is not known
+    // yet, and a stale one would describe a scan that is already over.
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+
     // A completed scan has probed whatever it had no verdict for, so
     // the panel's numbers are stale from that moment on.
     act(() => finishRescan(reply));
@@ -533,13 +544,13 @@ describe("ProvidersPage", () => {
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeEnabled();
 
-    // What the scan did not learn, if anything: an empty `pending` is the
-    // only reply that renders nothing at all.
-    const status = screen.queryByRole("status");
+    // What the scan did not learn, if anything: two empty lists are the only
+    // reply that renders no text at all.
+    const status = screen.getByRole("status");
     if (notice) {
       expect(status).toHaveTextContent(notice);
     } else {
-      expect(status).toBeNull();
+      expect(status).toBeEmptyDOMElement();
     }
   });
 

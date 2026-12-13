@@ -770,10 +770,11 @@ describe("NewSpacePage", () => {
   // regression here is precisely the bug where a fast first provider
   // re-enabled the button mid-scan and the rescan looked like a no-op.
   //
-  // The deadline case is completion too, and the reply says which
-  // providers never answered (`pending`). That list must reach the
-  // user: the picker's list is missing those providers' models, and
-  // re-enabling the button silently would present it as whole.
+  // The deadline case is completion too, and the reply says what the scan is
+  // missing: `pending` providers that never answered, `failed` providers whose
+  // fetch errored. Those lists must reach the user — the picker's list is
+  // missing their models, and re-enabling the button silently would present it
+  // as whole.
   // ─────────────────────────────────────────────────────────────────
   it("calls rescanModels when the Rescan providers button is clicked", () => {
     renderPage();
@@ -840,38 +841,43 @@ describe("NewSpacePage", () => {
     ).toBeDisabled();
 
     // Only the server's completion callback re-enables it. Every provider
-    // answered here, so the scan has nothing to report.
+    // answered here, so the scan has nothing to report — the live region stays
+    // mounted and empty rather than appearing with its text.
     act(() => {
-      onOk({ scan_id: 1, pending: [] });
+      onOk({ scan_id: 1, pending: [], failed: [] });
     });
 
     const reenabled = screen.getByRole("button", { name: "Rescan providers" });
     expect(reenabled).not.toBeDisabled();
     expect(reenabled).toHaveTextContent("Rescan providers");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
 
-    // A scan that ran out of budget is finished as well, so the button comes
-    // back — but the picker is missing the silent providers' models, and the
-    // reply says so.
+    // A scan that ran out of budget and lost a provider is finished as well, so
+    // the button comes back — but the picker is missing their models, and the
+    // reply says which and how.
     fireEvent.click(reenabled);
     expect(
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeDisabled();
 
     act(() => {
-      onOk({ scan_id: 2, pending: ["pegasus", "other-auto"] });
+      onOk({
+        scan_id: 2,
+        pending: ["pegasus"],
+        failed: ["other-auto"],
+      });
     });
 
     expect(
       screen.getByRole("button", { name: "Rescan providers" }),
     ).not.toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The scan finished, but 2 providers did not answer in time (pegasus, other-auto)",
+      "The scan finished, but 1 provider did not answer in time (pegasus) and 1 provider failed to list their models (other-auto) — the model list may be incomplete.",
     );
 
     // A new scan starts clean: the previous scan's outcome is not this one's.
     fireEvent.click(screen.getByRole("button", { name: "Rescan providers" }));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
   });
 
   it("clears the spinner and shows an error when the rescan push fails", () => {

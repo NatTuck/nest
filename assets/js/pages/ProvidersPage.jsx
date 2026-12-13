@@ -85,9 +85,10 @@ export function ProvidersPage() {
   // `models_updated` partials — is what ends the spinner. A completed
   // scan has probed every model it did not already have a cached verdict
   // for, so the panel's numbers are stale from that moment on and get
-  // re-fetched here. The reply also says which providers never answered
-  // (`pending`), which the notice under the panel reports: the scan is
-  // over either way, but a catalog missing providers is not a whole one.
+  // re-fetched here. The reply also says what the scan is missing
+  // (`pending` providers that never answered, `failed` providers whose fetch
+  // errored), which the notice under the panel reports: the scan is over
+  // either way, but a catalog missing providers is not a whole one.
   const handleRescanModels = () => {
     setIsRescanning(true);
     setRescanReply(null);

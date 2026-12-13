@@ -117,11 +117,11 @@ export function NewSpacePage() {
   const thinkingOptions = resolveThinkingOptions(models, selectedModel);
 
   // The server holds the `rescan_models` push open until the scan is
-  // genuinely complete (every auto-provider answered, or its deadline
+  // genuinely complete (every auto-provider settled, or its deadline
   // fired) and only then replies. Per-provider `models_updated`
   // partials are NOT completion and must never clear the spinner. The
-  // reply's `pending` says which providers never answered: the scan is
-  // over, but the picker's list may be missing their models.
+  // reply's `pending` and `failed` say which providers the scan is missing:
+  // the scan is over, but the picker's list may be missing their models.
   const handleRescanModels = () => {
     setIsRescanning(true);
     setRescanReply(null);
