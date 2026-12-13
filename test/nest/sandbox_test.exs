@@ -320,6 +320,17 @@ defmodule Nest.SandboxTest do
   end
 
   describe "symlink workspace (canonical bind, user chdir)" do
+    test "a workspace under /tmp reached through a symlink is still refused", %{tmp: dir} do
+      # The containment gate reads the *canonical* workspace, so a link into the
+      # scratch root is refused exactly like a literal path under it. The scan
+      # must not hand the gate the unresolved link: that would be an escape from
+      # the one refusal that stops an agent writing another agent's scratch.
+      link = Path.join(dir, "into-tmp")
+      File.ln_s!("/tmp", link)
+
+      assert {:error, :workspace_under_tmp} = Sandbox.workspace_error(link)
+    end
+
     test "binds the canonical path but chdirs to the user path", %{tmp: dir} do
       real = Path.join(dir, "real")
       File.mkdir_p!(real)
