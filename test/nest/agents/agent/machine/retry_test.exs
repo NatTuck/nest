@@ -47,7 +47,8 @@ defmodule Nest.Agents.Agent.Machine.RetryTest do
       # A retry is not tool work. `resend/1` backs `iteration` off by one and the
       # dispatch's own increment restores it, so `max_iterations` — which bounds
       # the *tool* loop — is untouched however many times the user retries.
-      m = %{state_at(:retrying) | work: %{state_at(:retrying).work | iteration: 2}}
+      base = state_at(:retrying)
+      m = %{base | work: %{base.work | iteration: 2}}
 
       assert {:ok, [:iterate], re_sending} = Machine.step(m, :retry_timer)
       assert re_sending.phase == :generating

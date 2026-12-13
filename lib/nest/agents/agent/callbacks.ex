@@ -343,8 +343,6 @@ defmodule Nest.Agents.Agent.Callbacks do
       {:ok, state} = Turn.settle(state, :retry_llm)
       {:reply, :ok, state}
     else
-      require Logger
-
       Logger.warning(
         "retry_llm ignored: agent=#{state.name} " <>
           "status=#{inspect(Machine.status_for(state.live.machine))} (expected :llm_failed)"
@@ -359,8 +357,6 @@ defmodule Nest.Agents.Agent.Callbacks do
       {:ok, state} = Turn.settle(state, {:unblocked})
       {:reply, :ok, state}
     else
-      require Logger
-
       Logger.warning(
         "dismiss_llm_error ignored: agent=#{state.name} " <>
           "status=#{inspect(Machine.status_for(state.live.machine))} (expected :llm_failed)"

@@ -16,9 +16,19 @@ defmodule Nest.Agents.Agent.Machine.Retry do
       re-sent exactly as it was.
     * **retry** — `resend/1`, reached by the timer and by the operator's Retry
       button alike. It re-enters `:generating` and emits `:iterate`, which
-      re-validates the tail and dispatches the *same* request: `Turn.prepare/1`
-      rebuilds `work.ctx` from the unchanged message list on every settle, so
-      there is nothing to stash and nothing to extend.
+      re-validates the tail and dispatches a request rebuilt from the message
+      list as it stands: `Turn.prepare/1` rebuilds `work.ctx` on every settle, so
+      there is nothing to stash.
+
+      For a **stream failure** — the path that matters, and the one this issue
+      is about — nothing was appended, so that is byte-for-byte the *same*
+      request. The one exception is `Response.branch(:empty_assistant, …)`,
+      which runs its `base` actions (metrics, api-log sequences, and
+      `notice_plan/2`'s appends) *before* calling `error/3`: a retry of an empty
+      reply can therefore carry a notice pair the failed attempt did not have.
+      That is a notice, not a transcript change, and it is left as-is
+      deliberately — reordering the actions to avoid it would be a behaviour
+      change for no benefit.
     * **jam** — `Phase.block(:llm_failed)`, either because the failure is not
       retryable or because the schedule is spent. A jam is a *blocked* phase: it
       gives up any reply the turn owed, refuses new work through the same

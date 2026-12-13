@@ -61,11 +61,13 @@ defmodule Nest.Agents.Agent.Machine.Phase do
   # successful response enters `:idle` (or the next `:generating` iteration) and
   # the failure goes with it, with no separate clear action to forget.
   #
-  # `:retrying` keeps it because that is the phase it *is*. Everything else
-  # drops it, which is why `Machine.Retry.resend/1` has to re-stamp the failure
-  # after entering `:generating`: the attempt count has to survive a retry
-  # dispatch, and that is what makes the budget per turn rather than per
-  # attempt. `enter_blocked/2` deliberately leaves it alone, so a jam keeps the
+  # `:retrying` keeps it because that is the phase it *is*. Everything else drops
+  # it — the wire is phase-gated (`Machine.current_failure/1`), so a banner
+  # cannot outlive the retry window. The attempt *count* is
+  # `work.retry_attempt`, which `enter/4` does not touch, so it survives the
+  # retry dispatch; that is what makes the budget per turn rather than per
+  # attempt, and why `Machine.Retry.resend/1` needs no re-stamp.
+  # `enter_blocked/2` deliberately leaves the failure alone, so a jam keeps the
   # message it is showing.
   defp turn_failure(:retrying, failure), do: failure
   defp turn_failure(_phase, _failure), do: nil
