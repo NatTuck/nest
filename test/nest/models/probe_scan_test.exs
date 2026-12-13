@@ -401,12 +401,13 @@ defmodule Nest.Models.ProbeScanTest do
       # Record which model each request asks about rather than how many
       # requests there are: how many requests a probe needs is its own
       # business, but *which model* it asks about is the claim under test.
-      # The table is owned by this test process and read here, so it needs no
-      # teardown.
-      probed = :ets.new(:probed_models, [:public, :bag])
+      # The probe runs in a scan task, not this process, so the recorder has to
+      # be reachable from both: an `Agent` is that shared cell, and it is read
+      # only after the refresh has completed, so no drain loop is needed.
+      {:ok, probed} = Agent.start_link(fn -> [] end)
 
       stub(Req, :post, fn _url, opts ->
-        :ets.insert(probed, {opts[:json]["model"]})
+        Agent.update(probed, &[opts[:json]["model"] | &1])
         openai_answer(@answer_a)
       end)
 
@@ -415,7 +416,7 @@ defmodule Nest.Models.ProbeScanTest do
       assert model_named("real-model"), "the real model was dropped with the alias"
       refute model_named("default-model"), "the alias was listed as a model"
 
-      asked = probed |> :ets.tab2list() |> Enum.map(&elem(&1, 0))
+      asked = Agent.get(probed, & &1)
       assert "real-model" in asked
       refute "default-model" in asked
     end

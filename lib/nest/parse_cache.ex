@@ -24,6 +24,10 @@ defmodule Nest.ParseCache do
 
   The entries are this GenServer's state, read and written through calls.
 
+  This server **never blocks for an unknown amount of time**: every handler is a
+  `Map` operation over a small map of already-parsed config, with no I/O and no
+  call back into this module.
+
   It is supervised **first**, ahead of anything that loads config: `Nest.Models`
   reads `config.toml` in its `init/1`, `Nest.EndpointCache` warms up from the
   same file, and every agent resolves a project root through

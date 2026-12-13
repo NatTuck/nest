@@ -208,12 +208,12 @@ any other status (`401`, `400`, `200`, …) = the route exists. It never uses a
 real model id — the probe bodies carry a bogus `__nest_probe__` model so a
 compliant server returns a non-`404` error without completing a chat.
 
-**Caching.** `EndpointCache` (ETS-backed) stores the resolved structure per
-provider so the probe runs at most once. Reads (`get/1`) are lock-free and sit
-on the hot path (`ChatModel.build_client_config/2`); writes go through the
-GenServer. On a cache miss the code falls back to `naive_structure/1`, which is
-exactly the pre-probe behaviour — so a provider that fails to probe behaves
-identically to before.
+**Caching.** `EndpointCache` stores the resolved structure per provider — the
+entries are that GenServer's state — so the probe runs at most once. Reads
+(`get/1`) are a call to it, on the path `ChatModel.build_client_config/2` takes
+per `/models` fetch; writes go through the same process. On a cache miss the code
+falls back to `naive_structure/1`, which is exactly the pre-probe behaviour — so
+a provider that fails to probe behaves identically to before.
 
 **Invalidation.** Entries persist until invalidated (no TTL). When a cached
 discovery path starts returning `404`, `ChatModel` calls

@@ -81,6 +81,11 @@ defmodule Nest.Agents.SpaceGate do
   Writes (`hold/3`, `release/1`) were already calls: a write also has to arm the
   monitor and the timer.
 
+  This server **never blocks for an unknown amount of time**. Every handler is a
+  map operation, a monitor or a timer arm — no I/O, no waiting, and nothing that
+  calls back into this module. The only waiting in this module happens in
+  `await/2`, in the caller's process.
+
   The wake-up rides its own PubSub topic rather than `Broadcasts.space_topic/1`,
   which carries the agent and space frames: a `{:space_unlocked, _}` frame there
   would reach `NestWeb.LobbyChannel`'s unknown-frame clause and log for every
@@ -225,7 +230,7 @@ defmodule Nest.Agents.SpaceGate do
 
   # A tool-loop context with no space behind it (the `BatchSizer` unit tests build
   # one) has no environment for the latch to protect, and no space id could be
-  # held in the first place — the table is keyed by integer.
+  # held in the first place — the claims are keyed by integer.
   def await(_space_id, _timeout), do: :ok
 
   defp wait_until_open(space_id, deadline, timeout) do

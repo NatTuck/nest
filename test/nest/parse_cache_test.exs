@@ -3,10 +3,10 @@ defmodule Nest.ParseCacheTest do
   `Nest.ParseCache`'s own contract: the key is the file's bytes, a path keeps one
   entry, and a cache with no process behind it is a miss rather than a raise.
 
-  `async: false` because the last test stops the supervised singleton to reach
-  the no-process case, and a second module doing that concurrently would race to
-  restart it. The module is three tests and microseconds, so serialising it costs
-  the suite nothing.
+  `async: false` because the last test stops the supervised `Nest.ParseCache`,
+  a global singleton: it must not overlap anything that loads a config file,
+  which is most of the suite. The module is three tests and microseconds, so
+  serialising it costs the suite nothing.
   """
 
   use ExUnit.Case, async: false
