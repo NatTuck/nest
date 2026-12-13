@@ -152,12 +152,7 @@ defmodule Nest.Agents.Agent.Inbox do
   # start a turn. `Machine.status_for/1` maps `:stopping` to `:streaming`,
   # so a message that arrives during a stop queues here and the stop
   # path's `{:drain_inbox}` delivers it.
-  # `:retrying` (issue #237) is busy in the only sense that matters here: the
-  # turn is still live and will answer, so an arriving message is queued for the
-  # next boundary rather than refused. It must not be *delivered* mid-retry,
-  # though — an append would change the request the retry re-sends — and it is
-  # not: `drain_backgroundable/1` is `:executing_tools`-only, and the turn
-  # boundary is the drain's only other door.
+  # `:retrying` (issue #237) is busy: the turn is live and will answer, so an arrival queues.
   @busy_statuses [:streaming, :executing_tools, :retrying, :compacting]
 
   # The one busy status whose in-flight work can be moved to the background so
