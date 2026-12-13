@@ -71,6 +71,42 @@ export async function boxOf(locator: Locator) {
 }
 
 /**
+ * Choose the e2e model from a model `<select>`.
+ *
+ * Located by the text a user reads and then selected by its own `value`, rather
+ * than by handing the bare model name to `selectOption`. The **value** is the
+ * part that changes: it used to be the bare model name and is now
+ * `"<provider>/<name>"` (`modelRef`), so `selectOption("stub-model")` matches
+ * nothing, waits for an option that never appears, and the failure surfaces as
+ * the whole suite hitting the 30 s test timeout with the form still reading
+ * "Choose a model...". The label (`"<name> (<provider>)"`, `modelLabel`) has
+ * carried the provider all along, so locating by it is stable; reading the
+ * option's own value off it is what survives the value's format changing again.
+ *
+ * Both call sites rely on the option existing — the `toHaveCount(1)` below is
+ * the assertion that makes a miss name the model instead of timing out on a
+ * later read — so neither of them repeats it.
+ */
+async function selectModel(select: Locator) {
+  const option = select.locator("option", { hasText: MODEL });
+
+  // `getAttribute` on a locator that matches nothing waits for the element and
+  // throws at the action timeout, so a miss would report `getAttribute` timing
+  // out and not the model. Asserting the option exists first is what makes the
+  // miss name the model, and it fails on an expectation timeout, not the test's.
+  await expect(option).toHaveCount(1);
+
+  const value = await option.first().getAttribute("value");
+  if (value === null) {
+    throw new Error(
+      `the option for the ${MODEL} model in ${select} has no value`,
+    );
+  }
+
+  await select.selectOption(value);
+}
+
+/**
  * Fill the New Space form and land on the new space's page.
  *
  * Returns the space's slug, which is derived from the name on the server. The
@@ -89,7 +125,7 @@ export async function createSpace(page: Page, name: string): Promise<string> {
 
   await page.getByLabel("Space Name").fill(name);
   await page.getByLabel("Select Blueprint").selectOption({ label: "Chat" });
-  await page.getByLabel("Select Model").selectOption(MODEL);
+  await selectModel(page.getByLabel("Select Model"));
   await page.getByLabel("Workspace Path").fill(workspaceDir(name));
   await page.getByRole("button", { name: "Create Space" }).click();
 
@@ -117,12 +153,8 @@ export async function spawnAgent(page: Page, name: string): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Spawn agent" });
   await expect(dialog).toBeVisible();
 
-  await expect(
-    dialog.getByLabel("Model").locator("option", { hasText: MODEL }),
-  ).toHaveCount(1);
-
   await dialog.getByLabel("Name").fill(name);
-  await dialog.getByLabel("Model").selectOption(MODEL);
+  await selectModel(dialog.getByLabel("Model"));
   await dialog.getByRole("button", { name: "Spawn", exact: true }).click();
 
   await expect(page.getByText(`Spawned ${name}.`)).toBeVisible();

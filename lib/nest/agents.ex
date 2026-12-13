@@ -309,9 +309,55 @@ defmodule Nest.Agents do
   end
 
   @doc """
+  Clone an agent as it was at message `index`: a new agent in `space_id` that
+  shares the parent's sequence up to and including that message, and owns no
+  messages of its own.
+
+  The clone is the same agent whether or not the parent has compacted since
+  `index` — its boundary is the highest compaction marker at or below `index`,
+  not the parent's current one (`Nest.Agents.Agent.ManualFork`). It is a child
+  in the tree (so archiving the parent archives it) and it is *not* tracked as an
+  outstanding query: the human asked for it, not the parent's model, so the
+  parent has nothing to wait for.
+
+  `index` is checked against the parent's own sequence: one that is negative or
+  past its last message is `{:error, :index_not_found}`, and nothing is created.
+  """
+  @spec clone_agent(integer(), String.t(), integer()) :: {:ok, String.t()} | {:error, term()}
+  def clone_agent(space_id, name, index) when is_integer(index) do
+    # The existing spawn call, not a new one: the agent is the only process that
+    # holds the sequence a fork is derived from, and this is the call that already
+    # carries a clone request into it. `query` is empty because nothing is being
+    # asked of the clone — that is also what keeps it out of the children machine.
+    opts = %{clone_context: true, fork_at: index, query: ""}
+
+    with_agent(space_id, name, fn pid ->
+      GenServer.call(pid, {:spawn_agent_request, self(), opts}, Agent.spawn_request_timeout())
+    end)
+  end
+
+  @doc """
+  Stops an agent in `space_id` and marks it archived — along with every
+  descendant — so it leaves the active list and stops appearing to `agents-list`.
+
+  The scratch directory goes with the process: a stop removes `/tmp/<name>/`
+  (`Nest.Agents.Agent.Shutdown`), so archiving an agent destroys whatever it
+  left there. That is why the UI asks first. `unarchive_agent/2` brings the rows
+  back — the directory is made again the next time the agent runs, empty.
+
+  The agent is stopped whether or not it was running, and the rows are marked
+  either way, so this is `:ok` for a stopped agent too. Returns
+  `{:error, :not_found}` when no row exists.
+  """
+  @spec archive_agent(integer(), String.t()) :: :ok | {:error, :not_found}
+  def archive_agent(space_id, name) do
+    Supervisor.archive_agent(space_id, name)
+  end
+
+  @doc """
   Restores an archived agent in `space_id` (and its whole archived
   subtree) to the active list: clears the rows' `archived` flag and
-  broadcasts `agent:unarchived` for each restored agent on the lobby
+  broadcasts `agent:unarchived` for each restored agent on the space's
   topic. The agents are rehydrated on demand, not eagerly restarted.
   Restoring an already-active agent is a no-op; restoring a child whose
   parent is still archived is refused with

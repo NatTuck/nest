@@ -42,6 +42,8 @@ import {
   cancelEditSpace,
   unarchiveSpace,
   unarchiveAgent,
+  archiveAgent,
+  cloneAgent,
   clearAgentChannels,
   agentChannels,
 } from "./channels";
@@ -1538,6 +1540,133 @@ describe("channels", () => {
 
       await vi.waitFor(() => {
         assert.strictEqual(captured.reason, "forbidden");
+      });
+    });
+  });
+
+  describe("archiveAgent", () => {
+    it("is a no-op with an onError when not connected to the lobby", async () => {
+      let captured = null;
+      archiveAgent(
+        "old",
+        1,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.ok(captured);
+        assert.match(captured.message, /not connected/i);
+      });
+    });
+
+    it("forwards the archive_agent payload and ok reply to onOk", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "archive_agent", { ok: {} });
+
+      const pushPromise = captureNextPush("lobby", "archive_agent");
+      let captured = "not-called";
+      archiveAgent("old-specialist", 5, () => {
+        captured = "called";
+      });
+
+      const payload = await pushPromise;
+      assert.deepStrictEqual(payload, { name: "old-specialist", space_id: 5 });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(captured, "called");
+      });
+    });
+
+    it("forwards the archive_agent error payload to onError", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "archive_agent", {
+        error: { reason: "shared_read_only" },
+      });
+
+      let captured = null;
+      archiveAgent(
+        "old-specialist",
+        5,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.strictEqual(captured.reason, "shared_read_only");
+      });
+    });
+  });
+
+  describe("cloneAgent", () => {
+    it("is a no-op with an onError when not connected to the lobby", async () => {
+      let captured = null;
+      cloneAgent(
+        "parent",
+        1,
+        3,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.ok(captured);
+        assert.match(captured.message, /not connected/i);
+      });
+    });
+
+    it("forwards the clone_agent payload and the new name to onOk", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "clone_agent", { ok: { name: "brave-copy" } });
+
+      const pushPromise = captureNextPush("lobby", "clone_agent");
+      let reply = null;
+      cloneAgent("parent", 5, 42, (resp) => {
+        reply = resp;
+      });
+
+      const payload = await pushPromise;
+      // The index is the message the button was on: the server forks there.
+      assert.deepStrictEqual(payload, {
+        name: "parent",
+        space_id: 5,
+        index: 42,
+      });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(reply.name, "brave-copy");
+      });
+    });
+
+    it("forwards the clone_agent error payload to onError", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "clone_agent", {
+        error: { reason: "index_not_found" },
+      });
+
+      let captured = null;
+      cloneAgent(
+        "parent",
+        5,
+        999,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.strictEqual(captured.reason, "index_not_found");
       });
     });
   });

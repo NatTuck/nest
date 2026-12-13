@@ -6,7 +6,14 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { render, screen, act, fireEvent, within } from "@testing-library/react";
+import {
+  render,
+  screen,
+  act,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 import { Sidebar } from "./Sidebar";
@@ -1799,6 +1806,81 @@ describe("Sidebar agent unarchiving", () => {
   });
 });
 
+describe("Sidebar agent archiving", () => {
+  // Archiving is not a one-click action: the row's button opens a confirmation,
+  // and only that confirmation pushes. The three consequences are the dialog's
+  // (`ConfirmArchiveAgentDialog.test.jsx` pins the sentences); what the tree owes
+  // here is the button on an active row, the right agent in the dialog, and the
+  // push.
+  function renderActiveAgent(spaceId = 7) {
+    act(() => {
+      useStore.setState({
+        agents: [
+          {
+            name: "busy-bee",
+            space_id: spaceId,
+            parentId: null,
+            parentName: null,
+            depth: 0,
+          },
+        ],
+        archivedAgents: [],
+        spaces: [{ id: spaceId, slug: "my-space", name: "My Space" }],
+      });
+    });
+
+    return render(
+      <MemoryRouter initialEntries={["/space/my-space"]}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+  }
+
+  it("offers Archive on an active row, and confirms before anything is pushed", () => {
+    renderActiveAgent();
+
+    // Nothing is archived merely by pressing the row's button.
+    act(() => {
+      screen.getByRole("button", { name: /archive busy-bee/i }).click();
+    });
+
+    const dialog = screen.getByRole("dialog", { name: "Archive busy-bee" });
+    expect(dialog).toBeInTheDocument();
+    // The irreversible half is named with this agent's own path.
+    expect(within(dialog).getByText("/tmp/busy-bee/")).toBeInTheDocument();
+
+    act(() => {
+      within(dialog).getByRole("button", { name: "Cancel" }).click();
+    });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("confirming Archive pushes archive_agent with the agent name and space id", async () => {
+    renderActiveAgent();
+
+    act(() => {
+      screen.getByRole("button", { name: /archive busy-bee/i }).click();
+    });
+
+    const pushPromise = captureNextPush("lobby", "archive_agent");
+    act(() => {
+      within(screen.getByRole("dialog"))
+        .getByRole("button", { name: "Archive" })
+        .click();
+    });
+
+    const payload = await pushPromise;
+    expect(payload).toEqual({ name: "busy-bee", space_id: 7 });
+
+    // The reply closes the dialog: the row's move into the Archived group is the
+    // server's `agent:archived` frame, not a guess this dialog makes.
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+});
+
 describe("Sidebar logout", () => {
   beforeEach(() => {
     useStore.getState()._reset();
@@ -1855,5 +1937,103 @@ describe("Sidebar logout", () => {
     expect(useStore.getState().currentUser).toBeNull();
 
     delete window.__nest_socket;
+  });
+});
+
+describe("hover-only row actions are reachable without a pointer", () => {
+  // Four row actions are `opacity-0` until their row is hovered: the active
+  // agent row's Archive, the archived agent row's Restore, the archived space
+  // row's Restore, and the space row's Archive. Three of them reveal on touch as
+  // well (`max-lg:opacity-100`), because a phone has no hover at all — and for
+  // the space row's Archive there is no other way in: `archiveSpace` has exactly
+  // one call site, that button.
+  //
+  // The fourth — the archived space row's Restore — is deliberately left
+  // hover-only on touch: its row is a link to `SpaceView`, which carries a
+  // visible Unarchive button, so the action is still reachable there.
+  //
+  // `opacity-0` does not take a button out of the tab order, so all four also
+  // carry `focus-visible:opacity-100`: without it a keyboard user lands on a
+  // control they cannot see, and Enter on the Archive button archives an agent.
+  //
+  // jsdom has no CSS engine, so Tailwind's classes are inert here and
+  // `toBeVisible` cannot observe `opacity-0`. What is pinned is therefore the
+  // mechanism: each button is focusable (so it really is in the tab order) and
+  // its class list carries the reveal it is supposed to have — including the
+  // archived space row's Restore *not* carrying the touch reveal, so the
+  // asymmetry is a decision this test holds rather than a sentence in a comment.
+  it("reveals all four on keyboard focus, and three of them on touch too", () => {
+    act(() => {
+      useStore.setState({
+        agents: [
+          {
+            name: "busy-bee",
+            space_id: 7,
+            parentId: null,
+            parentName: null,
+            depth: 0,
+          },
+        ],
+        archivedAgents: [
+          {
+            name: "old-agent",
+            space_id: 7,
+            parentId: null,
+            parentName: null,
+            depth: 0,
+            archived: true,
+          },
+        ],
+        spaces: [{ id: 7, slug: "my-space", name: "My Space" }],
+        archivedSpaces: [{ id: 3, slug: "gone", name: "Gone Space" }],
+        archivedCollapsed: true,
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={["/space/my-space"]}>
+        <Sidebar />
+      </MemoryRouter>,
+    );
+
+    const archive = screen.getByRole("button", { name: /archive busy-bee/i });
+    expect(archive.className).toContain("focus-visible:opacity-100");
+    expect(archive.className).toContain("max-lg:opacity-100");
+
+    // Tabbable: `:focus-visible` only styles an element focus can reach.
+    archive.focus();
+    expect(document.activeElement).toBe(archive);
+
+    act(() => {
+      screen.getByRole("button", { name: /toggle archived agents/i }).click();
+    });
+
+    const restoreAgent = screen.getByRole("button", {
+      name: /restore old-agent/i,
+    });
+    expect(restoreAgent.className).toContain("focus-visible:opacity-100");
+    expect(restoreAgent.className).toContain("max-lg:opacity-100");
+
+    act(() => {
+      screen.getByRole("button", { name: /toggle archived spaces/i }).click();
+    });
+
+    const restoreSpace = screen.getByRole("button", {
+      name: /restore gone space/i,
+    });
+    expect(restoreSpace.className).toContain("focus-visible:opacity-100");
+    // The deliberate exception: its row links to `SpaceView`, which carries a
+    // visible Unarchive button, so it does not need the touch reveal.
+    expect(restoreSpace.className).not.toContain("max-lg:opacity-100");
+
+    // The space row's Archive, which has no alternative path on a phone.
+    const archiveSpace = screen.getByRole("button", {
+      name: /archive my space/i,
+    });
+    expect(archiveSpace.className).toContain("focus-visible:opacity-100");
+    expect(archiveSpace.className).toContain("max-lg:opacity-100");
+
+    archiveSpace.focus();
+    expect(document.activeElement).toBe(archiveSpace);
   });
 });

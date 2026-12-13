@@ -170,12 +170,15 @@ defmodule NestWeb.LobbyChannelScopingTest do
 
   describe "space-scoped agent lifecycle (#41)" do
     # The lifecycle frames (`agent:created` / `agent:archived` /
-    # `agent:updated`) used to be broadcast on the shared "lobby" topic, which
-    # reached every connected user whatever space they were in. They now ride
-    # the per-space topic and are `push`ed to this client only. Each case below
-    # pins both halves of that: the frame arrives, and no
+    # `agent:unarchived` / `agent:updated`) used to be broadcast on the shared
+    # "lobby" topic, which reached every connected user whatever space they were
+    # in. They now ride the per-space topic and are `push`ed to this client only.
+    # Each case below pins both halves of that: the frame arrives, and no
     # `%Phoenix.Socket.Broadcast{}` for the same event reaches a subscriber of
     # the shared "lobby" topic (which is where `broadcast/3` would have put it).
+    #
+    # `agent:unarchived` was the last one on the shared topic: a restore named an
+    # agent to every connected user, including users who cannot see its space.
     #
     # The negative for a space this user cannot see is `user B's socket
     # receives nothing published for user A's space` below; a fabricated
@@ -184,6 +187,7 @@ defmodule NestWeb.LobbyChannelScopingTest do
     for {tag, event} <- [
           {:agent_created, "agent:created"},
           {:agent_archived, "agent:archived"},
+          {:agent_unarchived, "agent:unarchived"},
           {:agent_updated, "agent:updated"}
         ] do
       test "forwards #{event} for a visible space, and never on the shared lobby topic" do

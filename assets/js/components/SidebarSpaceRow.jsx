@@ -169,7 +169,7 @@ export function SpaceRow({
         <button
           type="button"
           onClick={() => archiveSpace(space.id)}
-          className="p-1 mr-1 rounded hover:bg-gray-100 text-gray-400 opacity-0 group-hover:opacity-100 transition-opacity max-lg:p-3.5"
+          className="p-1 mr-1 rounded hover:bg-gray-100 text-gray-400 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity max-lg:p-3.5 max-lg:opacity-100"
           aria-label={`Archive ${space.name}`}
           title="Archive space"
         >
