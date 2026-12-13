@@ -7,7 +7,7 @@ defmodule Nest.ChatModelProbeTest do
   `probe_and_cache/1` runs the probe in the caller process, so the
   `Req` stubs apply via plain private-mode Mimic and this module can be
   `async: true`. Each test uses a distinct base URL so the shared
-  `Nest.EndpointCache` ETS never collides across concurrent tests.
+  `Nest.EndpointCache` entries never collide across concurrent tests.
   """
   use ExUnit.Case, async: true
 

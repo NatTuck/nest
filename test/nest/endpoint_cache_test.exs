@@ -1,13 +1,14 @@
 defmodule Nest.EndpointCacheTest do
   @moduledoc """
-  Tests for the endpoint structure cache (ETS-backed, read via
-  `get/1`, written via `probe_and_cache/1` / `invalidate/1`).
+  Tests for the endpoint structure cache (the `Nest.EndpointCache`
+  GenServer's state, read via `get/1`, written via `probe_and_cache/1` /
+  `invalidate/1`).
 
   `probe_and_cache/1` runs the probe in the caller process (only the
   storage is delegated to the `Nest.EndpointCache` GenServer), so
   plain private-mode `Mimic` stubs apply and this module can be
   `async: true`. Each test uses a distinct base URL, so the shared
-  ETS reads/writes never collide.
+  cache entries never collide.
   """
   use ExUnit.Case, async: true
 
