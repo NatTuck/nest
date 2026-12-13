@@ -137,11 +137,11 @@ defmodule Nest.Agents.Agent.TurnStructureTest do
   @sequence_write ~r/%[A-Za-z0-9_.]*\{[^}]*\|[^}]*chat_state:\s*%\{[^}]*(?:\bmessages:|\bnext_message_index:)/
   @sequence_put ~r/(?:put_in|update_in)\([^\n]*chat_state[^\n]*(?:\bmessages\b|\bnext_message_index\b)/
 
-  @doc false
-  # The guard's predicate, public so its failing branch can be exercised with a
-  # source string rather than with a file the repository would have to contain.
+  # The guard's predicate. It takes a source *string* rather than a path, which is
+  # what lets its failing branch be exercised with a snippet instead of a fixture
+  # file the repository would have to contain.
   @spec sequence_writer?(String.t()) :: boolean()
-  def sequence_writer?(source) when is_binary(source) do
+  defp sequence_writer?(source) when is_binary(source) do
     Regex.match?(@sequence_write, source) or Regex.match?(@sequence_put, source)
   end
 end

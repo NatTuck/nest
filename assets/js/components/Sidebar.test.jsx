@@ -1941,19 +1941,28 @@ describe("Sidebar logout", () => {
 });
 
 describe("hover-only row actions are reachable without a pointer", () => {
-  // Three row actions are `opacity-0` until their row is hovered: the active
-  // agent row's Archive, the archived agent row's Restore, and the archived
-  // space row's Restore. `opacity-0` does not take a button out of the tab
-  // order, so a keyboard user lands on a control they cannot see — and Enter on
-  // the Archive button archives an agent. A phone has no hover at all.
+  // Four row actions are `opacity-0` until their row is hovered: the active
+  // agent row's Archive, the archived agent row's Restore, the archived space
+  // row's Restore, and the space row's Archive. Three of them reveal on touch as
+  // well (`max-lg:opacity-100`), because a phone has no hover at all — and for
+  // the space row's Archive there is no other way in: `archiveSpace` has exactly
+  // one call site, that button.
+  //
+  // The fourth — the archived space row's Restore — is deliberately left
+  // hover-only on touch: its row is a link to `SpaceView`, which carries a
+  // visible Unarchive button, so the action is still reachable there.
+  //
+  // `opacity-0` does not take a button out of the tab order, so all four also
+  // carry `focus-visible:opacity-100`: without it a keyboard user lands on a
+  // control they cannot see, and Enter on the Archive button archives an agent.
   //
   // jsdom has no CSS engine, so Tailwind's classes are inert here and
   // `toBeVisible` cannot observe `opacity-0`. What is pinned is therefore the
   // mechanism: each button is focusable (so it really is in the tab order) and
-  // its class list carries the reveal for keyboard focus — plus the touch
-  // reveal, which both agent rows need and the space row does not (it keeps its
-  // own sizing). Dropping either class is the failure this catches.
-  it("reveals each one on keyboard focus, and the agent rows on touch too", () => {
+  // its class list carries the reveal it is supposed to have — including the
+  // archived space row's Restore *not* carrying the touch reveal, so the
+  // asymmetry is a decision this test holds rather than a sentence in a comment.
+  it("reveals all four on keyboard focus, and three of them on touch too", () => {
     act(() => {
       useStore.setState({
         agents: [
@@ -2013,5 +2022,18 @@ describe("hover-only row actions are reachable without a pointer", () => {
       name: /restore gone space/i,
     });
     expect(restoreSpace.className).toContain("focus-visible:opacity-100");
+    // The deliberate exception: its row links to `SpaceView`, which carries a
+    // visible Unarchive button, so it does not need the touch reveal.
+    expect(restoreSpace.className).not.toContain("max-lg:opacity-100");
+
+    // The space row's Archive, which has no alternative path on a phone.
+    const archiveSpace = screen.getByRole("button", {
+      name: /archive my space/i,
+    });
+    expect(archiveSpace.className).toContain("focus-visible:opacity-100");
+    expect(archiveSpace.className).toContain("max-lg:opacity-100");
+
+    archiveSpace.focus();
+    expect(document.activeElement).toBe(archiveSpace);
   });
 });
