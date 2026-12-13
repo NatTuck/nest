@@ -224,15 +224,16 @@ pending issues.
 ### Remember how to use OTP and Elixir
 
 - If we have a registry, we should use it. Avoid raw BEAM pids in favor of
-via_registry(name) type patterns.
+`via_registry(name)` type patterns.
 - If we're communicating with a GenServer, typically it's better to do a call or
-cast than just sending a raw message. There's no need for handle_info when we
+cast than just sending a raw message. There's no need for `handle_info` when we
 control both ends of the communication.
 - Never `String.to_atom/1` on user input — it is a memory leak the compiler
 cannot see.
 - Elixir is functional, = is rebinding not assignment, and you can't use square
 brackets to index a list (and probably shouldn't want to).
 - `mix deps.clean --all` is **almost never needed**. **Avoid** using it unless you have good reason
+- No ETS. Really, just don't do it.
 
 ### HTTP Client
 
