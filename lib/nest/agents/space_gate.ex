@@ -69,7 +69,7 @@ defmodule Nest.Agents.SpaceGate do
 
   The claims are this process's state, and `held?/1` reads them through a
   `GenServer.call`. It is one call on the hot path (once per tool use) where it
-  used to be one lock-free `:ets.member/2`.
+  used to be one lock-free table read.
 
   What makes that safe is where the *waiting* happens: `await/2` blocks in the
   **caller's** process — it subscribes, then `receive`s — so a waiter is never
@@ -129,8 +129,8 @@ defmodule Nest.Agents.SpaceGate do
   A gate that cannot be asked (it is restarting, or this is a caller outside a
   running application) answers "not held", which is the same answer as a latch
   that is already down: `await/2` and `chat_or_queue/5` both treat that as a pause
-  that is over, and it is what the ETS read this replaces reported when the table
-  was gone.
+  that is over, and it is what the lock-free read this replaces reported when its
+  table was gone.
   """
   @spec held?(integer()) :: boolean()
   def held?(space_id) when is_integer(space_id) do

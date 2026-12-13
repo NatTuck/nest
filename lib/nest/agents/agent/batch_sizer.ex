@@ -253,9 +253,9 @@ defmodule Nest.Agents.Agent.BatchSizer do
     # every tool use waits here. What it then runs with is its *batch's* mounts
     # (`ctx.mounts`, `ctx.caps`) — the new values for a batch that started after
     # the write, the old ones for a batch already in flight, which the edit
-    # cancels where it has a long call running. One ETS read when nothing is
-    # held. `Map.get/2`, not `ctx.space_id`: a `BatchSizer` caller may build a
-    # context with no space at all.
+    # cancels where it has a long call running. One call to the gate when
+    # nothing is held. `Map.get/2`, not `ctx.space_id`: a `BatchSizer` caller may
+    # build a context with no space at all.
     :ok = SpaceGate.await(Map.get(ctx, :space_id))
 
     case FilePolicy.check(tc, ctx) do

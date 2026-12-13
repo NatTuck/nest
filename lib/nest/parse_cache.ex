@@ -17,31 +17,39 @@ defmodule Nest.ParseCache do
   has anything to invalidate, and why an edit made outside the application is
   seen for exactly the same reason as one the application made.
 
-  One entry per path is kept: `put/3` drops the path's previous entry, so a file
+  One entry per path is kept: `put/3` replaces the path's entry, so a file
   rewritten repeatedly leaves one entry behind rather than one per revision.
+
+  ## The process, and why it starts first
+
+  The entries are this GenServer's state, read and written through calls.
+
+  It is supervised **first**, ahead of anything that loads config: `Nest.Models`
+  reads `config.toml` in its `init/1`, `Nest.EndpointCache` warms up from the
+  same file, and every agent resolves a project root through
+  `Nest.ProjectConfig`. Starting it first is what makes those first loads
+  cacheable rather than parsed twice.
+
+  ## The wart: no process, no cache
+
+  `Nest.DotConfig.load/0` is usable outside a running application — a script, a
+  Mix task, a test that never starts the tree — where there is no cache process,
+  and a `GenServer.call` to an absent process would raise. So `fetch/2` checks
+  `Process.whereis/1` first: with no cache it answers `:miss` and `put/3` drops
+  the result, which is the caller's `:miss` arm parsing and caching nowhere. It
+  is correct, just uncached.
+
+  That is a deliberate exception to "read through the owner", and the only one
+  here. The `:exit` clauses cover the other half of the same case: the process
+  registered but gone (a supervisor restart between the check and the call), for
+  which "no cache" is equally the right answer.
   """
 
-  @table :nest_parse_cache
+  use GenServer
 
-  @doc """
-  Create the cache's table if it is not there already.
-
-  Called from `Nest.Application.start/2` so the table is owned by the
-  application rather than by whichever process read a config file first.
-  `table/0` creates it lazily as a fallback for a caller outside a running
-  application, and that fallback is the hazard: the owner can be short-lived —
-  `Nest.EndpointCache`'s warm-up runs in a spawned process and loads config
-  through here — so the table would die with it, and a reader between the
-  `whereis` check and the `:ets.lookup` would raise
-  `ArgumentError: the table identifier does not refer to an existing ETS table`.
-  `Nest.ProjectConfig`'s canonical-workspace memo had exactly this bug and the
-  same fix; that memo is gone because its *key* could go stale, which this
-  cache's content key cannot.
-  """
-  @spec init_table() :: :ok
-  def init_table do
-    _ = table()
-    :ok
+  @spec start_link(term()) :: GenServer.on_start()
+  def start_link(_opts) do
+    GenServer.start_link(__MODULE__, %{}, name: __MODULE__)
   end
 
   @doc """
@@ -49,10 +57,13 @@ defmodule Nest.ParseCache do
   """
   @spec fetch(Path.t(), binary()) :: {:ok, term()} | :miss
   def fetch(path, content) do
-    case :ets.lookup(table(), {path, content}) do
-      [{_, result}] -> {:ok, result}
-      [] -> :miss
+    if running?() do
+      GenServer.call(__MODULE__, {:fetch, path, content})
+    else
+      :miss
     end
+  catch
+    :exit, _reason -> :miss
   end
 
   @doc """
@@ -66,25 +77,33 @@ defmodule Nest.ParseCache do
   """
   @spec put(Path.t(), binary(), term()) :: :ok
   def put(path, content, result) do
-    table = table()
-    :ets.match_delete(table, {{path, :_}, :_})
-    :ets.insert(table, {{path, content}, result})
-    :ok
+    if running?() do
+      GenServer.call(__MODULE__, {:put, path, content, result})
+    else
+      :ok
+    end
+  catch
+    :exit, _reason -> :ok
   end
 
-  defp table do
-    case :ets.whereis(@table) do
-      :undefined -> new_table()
-      _ -> @table
+  defp running?, do: Process.whereis(__MODULE__) != nil
+
+  @impl true
+  def init(entries) do
+    {:ok, entries}
+  end
+
+  @impl true
+  def handle_call({:fetch, path, content}, _from, state) do
+    # Reads the map directly rather than calling `fetch/2`: a call to this module
+    # from inside this process would queue behind itself and deadlock.
+    case Map.fetch(state, path) do
+      {:ok, {^content, result}} -> {:reply, {:ok, result}, state}
+      _other -> {:reply, :miss, state}
     end
   end
 
-  # Two processes can race the `whereis` check during app start (a config scan
-  # and a request path both load config concurrently), so the loser of the
-  # `:ets.new` race adopts the winner's table.
-  defp new_table do
-    :ets.new(@table, [:named_table, :public, read_concurrency: true])
-  rescue
-    ArgumentError -> @table
+  def handle_call({:put, path, content, result}, _from, state) do
+    {:reply, :ok, Map.put(state, path, {content, result})}
   end
 end
