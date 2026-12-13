@@ -482,9 +482,16 @@ defmodule Nest.ChatModel do
     case EndpointCache.probe_and_cache(provider) do
       {:ok, structure} ->
         case Req.get(discovery_url(structure), headers: headers) do
-          {:ok, %{status: 200, body: body}} -> {:ok, body}
-          {:ok, %{status: status}} -> log_list_status(provider, status)
-          {:error, reason} -> log_list_error(provider, reason)
+          {:ok, %{status: 200, body: body}} ->
+            {:ok, body}
+
+          {:ok, %{status: status}} ->
+            log_list_status(provider, status)
+            :error
+
+          {:error, reason} ->
+            log_list_error(provider, reason)
+            :error
         end
 
       _ ->

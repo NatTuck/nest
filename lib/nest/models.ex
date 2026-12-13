@@ -74,10 +74,10 @@ defmodule Nest.Models do
   ## Partial failure
 
   Auto-discovery providers fail independently. A provider returning
-  HTTP 500 or timing out is logged and dropped from that scan's
-  results. If all providers fail, the scan completes with empty
-  auto-discovered maps and the cache falls back to
-  `static_config.models` only.
+  HTTP 500 or timing out is logged, dropped from that scan's results,
+  and named in the completion's `failed` list. If all providers fail,
+  the scan completes with empty auto-discovered maps and the cache
+  falls back to `static_config.models` only.
   """
 
   use GenServer

@@ -42,7 +42,7 @@ defmodule Nest.ModelsRescanTest do
     %{
       id: Keyword.get(opts, :id, 1),
       pending: MapSet.new(pending),
-      failed: MapSet.new(Keyword.get(opts, :failed, [])),
+      failed: MapSet.new(),
       auto_models: auto_models,
       context_limits: context_limits,
       timer: Keyword.get(opts, :timer),

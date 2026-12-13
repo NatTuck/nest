@@ -424,7 +424,7 @@ defmodule Nest.ModelsTest do
       # setup's own completion is still sitting in the mailbox.
       scan_id = Models.rescan()
 
-      assert_receive {:models_updated, _payload}, 1_000
+      assert_receive {:models_updated, _payload}, 500
 
       # `pending: []` says every provider settled; `failed: []` says none of them
       # settled by failing. Together they are the only completion that claims
@@ -475,12 +475,16 @@ defmodule Nest.ModelsTest do
       Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")
     end
 
-    test "the deadline's completion names the providers that did not answer" do
+    test "the deadline's completion names what the scan is missing" do
       # The deadline path is where the payload cannot speak for itself: it
       # carries whatever had arrived, which is indistinguishable from a complete
       # catalog. So the event names the providers still outstanding, and this is
       # the assertion that it does — otherwise the client clears its spinner and
       # re-enables the button as if the scan had learned everything.
+      #
+      # The scan here is missing providers in both ways at once — two that never
+      # answered and one whose fetch errored — because the two lists are
+      # independent and both have to survive to the event.
       #
       # Driven through `handle_info/2` with a hand-built scan, the way
       # `Nest.ModelsRescanTest` drives the rest of the state machine: the live
@@ -491,7 +495,7 @@ defmodule Nest.ModelsTest do
       scan = %{
         id: 987_654_321,
         pending: MapSet.new(["stuck-b", "stuck-a"]),
-        failed: MapSet.new(),
+        failed: MapSet.new(["dead-a"]),
         auto_models: %{},
         context_limits: %{},
         timer: nil,
@@ -519,7 +523,7 @@ defmodule Nest.ModelsTest do
                         scan_id: 987_654_321,
                         models: [],
                         pending: ["stuck-a", "stuck-b"],
-                        failed: []
+                        failed: ["dead-a"]
                       }}
 
       Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")

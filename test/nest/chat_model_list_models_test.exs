@@ -170,7 +170,11 @@ defmodule Nest.ChatModel.ListModelsTest do
                  limit: 8192,
                  multi_modal: %{"input" => ["image"]}
                }
-             ] = ChatModel.list_models_with_metadata(provider)
+             ] = entries = ChatModel.list_models_with_metadata(provider)
+
+      # The result sibling is the same fetch with the outcome kept: for an
+      # answered fetch the entries are identical.
+      assert ChatModel.list_models_with_metadata_result(provider) == {:ok, entries}
     end
 
     test "drops entries with no usable id, and returns [] when the fetch fails" do
@@ -211,6 +215,11 @@ defmodule Nest.ChatModel.ListModelsTest do
       log =
         capture_log(fn ->
           assert ChatModel.list_models_with_metadata(provider) == []
+
+          # The sibling keeps the failure, which is what lets a scan name this
+          # provider instead of reporting a catalog with no models for it.
+          assert ChatModel.list_models_with_metadata_result(provider) ==
+                   {:error, :models_fetch_failed}
         end)
 
       assert log =~ "Failed to list models from no-id-shape"

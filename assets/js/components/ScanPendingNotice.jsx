@@ -19,9 +19,11 @@
  * say, and it gets its own wording rather than nothing — "we were not told" must
  * never render as "nothing is missing".
  *
- * The line describes one scan's outcome, so it is true for as long as it is
- * shown: nothing retracts it as a late answer arrives. It is cleared when the
- * next rescan starts.
+ * What the line reports — which providers did not settle, and how — is one
+ * finished scan's outcome, and it stays true until the next rescan starts, which
+ * is what clears it: nothing retracts it sooner. The claim it makes about the
+ * list on screen is only about that scan's payload ("may be incomplete"), so it
+ * promises nothing about answers that arrive afterwards.
  */
 
 /**
@@ -58,7 +60,7 @@ function describeOutcome(reply) {
 
   const { pending, failed } = reply;
   if (!Array.isArray(pending) || !Array.isArray(failed)) {
-    return "The scan finished, but its reply did not say which providers answered — the model list may be incomplete.";
+    return "The scan finished, but its reply did not say whether any provider was missing — the model list may be incomplete.";
   }
 
   const missing = [];

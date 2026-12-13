@@ -87,5 +87,32 @@ defmodule Nest.ChatModelProbeTest do
       assert capture_log(fn -> assert ChatModel.list_models(p) == [] end) =~
                "Provider returned status 404 when listing models from noprobe"
     end
+
+    test "a probe that finds a structure whose re-fetch fails is an error, not a crash" do
+      base = "http://probefail.test.com"
+      p = provider(name: "probefail", base_url: base)
+
+      # The naive `/models` 404s, so the probe runs; it confirms the chat route
+      # (any POST answers) but finds no discovery route, so it falls back to the
+      # naive `/models` path — and the re-fetch of that path 404s again. That
+      # second failure is the shape `probe_and_retry/2`'s inner branches used to
+      # return as `:ok` (the value of `Logger.warning/1`), which neither caller of
+      # `fetch_models_body/1` matched: a `CaseClauseError` out of a discovery
+      # path, where every caller is prepared for an empty list.
+      Mimic.stub(Req, :get, fn _url, _opts -> {:ok, %{status: 404}} end)
+      Mimic.stub(Req, :post, fn _url, _opts -> {:ok, %{status: 200}} end)
+
+      log =
+        capture_log(fn ->
+          assert ChatModel.list_models_with_metadata_result(p) ==
+                   {:error, :models_fetch_failed}
+
+          assert ChatModel.list_models_with_metadata(p) == []
+        end)
+
+      assert log =~ "Provider returned status 404 when listing models from probefail"
+
+      EndpointCache.invalidate(p)
+    end
   end
 end

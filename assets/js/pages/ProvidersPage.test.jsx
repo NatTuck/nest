@@ -507,7 +507,7 @@ describe("ProvidersPage", () => {
       name: "the reply did not say",
       reply: { scan_id: 1 },
       notice:
-        "The scan finished, but its reply did not say which providers answered — the model list may be incomplete.",
+        "The scan finished, but its reply did not say whether any provider was missing — the model list may be incomplete.",
     },
   ])("rescans the catalog from the panel and refreshes the cache stats ($name)", async ({
     reply,
