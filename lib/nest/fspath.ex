@@ -24,6 +24,15 @@ defmodule Nest.FSPath do
   bwrap "source not found" failures. Containment depends on seeing the literal
   path too.
 
+  One shape is *not* the old fallback: GNU `realpath` canonicalizes a path whose
+  **last** component is missing while its parents exist, so for a missing leaf
+  the fork returned the expanded path and the scan returns the input. The two are
+  the same string for an absolute, already-normalized spelling — which is why
+  this is nearly invisible — and differ for a relative, `//` or trailing-slash
+  one. The input is the safer of the two: it resolves nothing. And a missing leaf
+  is refused either way by every caller that gates on it — a write cap binds a
+  path bwrap cannot find, and a workspace is refused as `:workspace_missing`.
+
   ## Containment
 
   `under?/2` is the directory-boundary containment check used to reject a
@@ -51,6 +60,14 @@ defmodule Nest.FSPath do
       :missing -> path
     end
   end
+
+  # The empty string is a third spelling `Path.expand/1` rewrites — it expands to
+  # the cwd — while `realpath("")` fails, so it is not a spelling of the cwd and
+  # takes the same input-unchanged fallback the fork gives it. Without this, a
+  # cap entry or workspace that is `""` would canonicalize to the cwd: a write
+  # cap would bind the whole project directory read-write where the fork bound
+  # nothing and failed loudly.
+  defp scan("", _expanded), do: :missing
 
   # Whether `expanded` is already canonical: `:clean` when every component
   # exists and none is a symlink, `:symlink` when the fork is needed, and

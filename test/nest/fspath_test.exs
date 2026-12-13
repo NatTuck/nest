@@ -58,20 +58,30 @@ defmodule Nest.FSPathTest do
     # A file is a canonical path too: only a *mid-path* non-directory makes a
     # path unresolvable.
     assert FSPath.canonical(file) == file
+    # The root is the single-component walk (`Path.join("", "/")` drops the `/`),
+    # and it must not fork: only a symlink component may.
+    assert FSPath.canonical("/") == "/"
   end
 
   test "a symlinked component is resolved, and realpath is forked", %{root: root} do
     target = Path.join(root, "target")
-    File.mkdir_p!(target)
+    File.mkdir_p!(Path.join(target, "deep"))
     link = Path.join(root, "link")
     File.ln_s!(target, link)
 
     # A symlink is the one thing only `realpath` can resolve, so expecting
-    # exactly one fork — with the input path unchanged — is the assertion that
-    # the fast path did not swallow this case. Mimic verifies the count on exit.
-    expect(System, :cmd, fn "realpath", [^link], _opts -> {target, 0} end)
+    # exactly one fork per call — with the input path unchanged — is the
+    # assertion that the fast path did not swallow this case. Both spellings are
+    # here because the scan meets them differently: `link` ends the walk, while
+    # `link/deep` has the symlink part-way along it and a component after it.
+    leaf = link
+    mid = Path.join(link, "deep")
+    expected = %{leaf => target, mid => Path.join(target, "deep")}
 
-    assert FSPath.canonical(link) == target
+    expect(System, :cmd, 2, fn "realpath", [path], _opts -> {Map.fetch!(expected, path), 0} end)
+
+    assert FSPath.canonical(leaf) == target
+    assert FSPath.canonical(mid) == Path.join(target, "deep")
   end
 
   test "a `..` after a symlink resolves physically, not lexically", %{root: root} do
@@ -106,13 +116,32 @@ defmodule Nest.FSPathTest do
     # A file part-way along is unresolvable too (`realpath` fails with ENOTDIR),
     # so this is the same fallback rather than a fork.
     assert FSPath.canonical(Path.join(file, "child")) == Path.join(file, "child")
+
+    # A missing *last* component whose parent exists is the one shape the fork
+    # and the scan disagree on: `realpath` resolves it (GNU realpath only
+    # requires the parents), while the scan reports it missing. The fallback is
+    # the input here too, so the value is the same either way for an absolute
+    # path — but not for this relative spelling, which pins the choice.
+    last = Path.relative_to_cwd(Path.join(root, "not-there"))
+    assert FSPath.canonical(last) == last
+
+    # The empty string is the third spelling `Path.expand/1` rewrites: it is the
+    # cwd to `Path.expand/1` and a failure to `realpath`, and the failure is the
+    # one that must win — `""` as a write cap must not become the cwd.
+    assert FSPath.canonical("") == ""
   end
 
   test "a symlink loop falls back instead of spinning", %{root: root} do
     loop = Path.join(root, "loop")
     File.ln_s!(loop, loop)
 
-    assert FSPath.canonical(loop) == loop
+    # Spelled relatively, so the assertion can tell the input-unchanged fallback
+    # from the expansion: `Path.expand/1` would make this absolute, and with an
+    # absolute spelling the two are equal and the assertion could not fail.
+    input = Path.relative_to_cwd(loop)
+    refute Path.expand(input) == input
+
+    assert FSPath.canonical(input) == input
   end
 
   test "a path `Path.expand/1` would rewrite is left to realpath" do

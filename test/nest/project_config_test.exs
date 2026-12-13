@@ -245,10 +245,11 @@ defmodule Nest.ProjectConfigTest do
 
       assert {:ok, merged} = ProjectConfig.effective_caps(caps(), Mounts.new(link, "/tmp/agent"))
 
-      assert %{"path" => nest} =
+      assert %{"path" => nest, "source" => nest_src} =
                Enum.find(merged["fs"]["protected"], &String.ends_with?(&1["path"], "/.nest"))
 
       assert nest == Path.join(real, ".nest")
+      assert nest_src == nest
     end
 
     test "also merges the shell cap in a read-only mode", %{dir: dir} do

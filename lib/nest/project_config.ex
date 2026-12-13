@@ -512,8 +512,9 @@ defmodule Nest.ProjectConfig do
     :ok
   end
 
-  # `FSPath.canonical/1` shells out to `realpath`; cache the result per
-  # workspace so per-message caps resolution doesn't spawn a process.
+  # `FSPath.canonical/1` resolves the path against the filesystem (one `lstat`
+  # per component, plus `realpath` when a symlink makes it necessary); cache the
+  # result per workspace so per-message caps resolution doesn't repeat that walk.
   defp canonical_ws(workspace) do
     key = {:workspace, workspace}
 
