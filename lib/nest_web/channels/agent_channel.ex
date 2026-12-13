@@ -19,10 +19,10 @@ defmodule NestWeb.AgentChannel do
   alias Nest.Agents.Agent.Machine
   alias Nest.Agents.Commands
   alias Nest.Messages.Message
-  alias Nest.Messages.Streaming
   alias Nest.Sandbox.ShellJobs
   alias Nest.Spaces
   alias NestWeb.AgentChannel.History
+  alias NestWeb.AgentChannel.InitPayload
   alias NestWeb.AgentChannel.Join
   alias NestWeb.AgentChannel.Pane
   alias NestWeb.AgentChannel.Replies
@@ -137,7 +137,7 @@ defmodule NestWeb.AgentChannel do
 
   @impl true
   def handle_info({:after_join, agent}, socket) do
-    push(socket, "init", build_init_payload(agent))
+    push(socket, "init", InitPayload.build(agent))
     {:noreply, socket}
   end
 
@@ -184,9 +184,17 @@ defmodule NestWeb.AgentChannel do
   # Handle errors from PubSub (broadcast by Agent)
   @impl true
   def handle_info({:chat_error, error}, socket) do
+    # Every marker on the frame is forwarded, not just the text: the client
+    # routes on them — a compaction failure to its own banner, a provider
+    # failure to the turn's banner with Retry/Dismiss, anything else to the
+    # connection error. Dropping one silently turns a *turn* failure into a
+    # "Connection failed" banner, which is exactly what had happened to
+    # `compactionError` before this: the marker never left this function.
     push(socket, "chat:error", %{
       "index" => error.index,
-      "content" => error.content
+      "content" => error.content,
+      "compactionError" => Map.get(error, :compactionError) == true,
+      "turnError" => Map.get(error, :turnError) == true
     })
 
     {:noreply, socket}
@@ -266,62 +274,6 @@ defmodule NestWeb.AgentChannel do
     # Deprecated: API logs are now included with messages via apiLogs field
     {:noreply, socket}
   end
-
-  defp build_init_payload(agent) do
-    %{
-      "name" => agent.name,
-      "space_id" => agent.space_id,
-      "model" => agent.model,
-      "vocation" => agent.vocation,
-      "workspace_path" => agent.workspace_path,
-      "messageCount" => length(agent.messages),
-      "lastCompactionIndex" => agent.last_compaction_index,
-      "compactionCount" => agent.compaction_count,
-      "status" => to_string(agent.status),
-      "sequenceViolations" => agent.sequence_violations,
-      "repairCommand" => agent.repair_command,
-      "partial" => build_partial_payload(agent.partial),
-      "modes" => agent.modes,
-      "defaultMode" => agent.default_mode,
-      "currentMode" => agent.current_mode,
-      "contextLimit" => agent.context_limit,
-      "contextLimitSource" => source_to_string(agent.context_limit_source),
-      "usage" => agent.usage,
-      "inbox" => agent.pending_messages,
-      "pendingMessageCount" => agent.pending_message_count,
-      # The queue's delta-stream position (issue #27): `inbox` above is the full
-      # list as of this sequence, so a client that stores both is in sync with
-      # every `chat:inbox` delta that follows. Read from the same snapshot as
-      # the list, never recomputed.
-      "inboxSeq" => agent.inbox_seq,
-      # The reply debt (issue #31 §1.8): always present, `[]` when nothing is owed.
-      "owedReplies" => agent.owed_replies,
-      "shellJobs" => ShellJobs.list({agent.space_id, agent.name})
-    }
-  end
-
-  defp build_partial_payload(nil), do: nil
-
-  defp build_partial_payload(%Streaming.AssistantAccumulator{} = acc) do
-    Streaming.to_json_safe(acc)
-  end
-
-  # `agent.partial` arrives here already JSON-serialized from
-  # `Nest.Agents.Agent.IntrospectionHandler.build_public_info/1`
-  # (which runs `Streaming.to_json_safe/1` before returning the
-  # info map). Pass through unchanged — running it through
-  # `to_json_safe/1` again would error because the `defimpl
-  # Jason.Encoder` is only defined for `%AssistantAccumulator{}`,
-  # not for plain maps.
-  defp build_partial_payload(%{} = payload), do: payload
-
-  # The context_limit_source is an internal atom (`:config`, `:vllm`,
-  # etc.) that survives the JSON wire trip as a string. Convert
-  # up-front so the test assertions and the frontend payload agree
-  # on shape.
-  defp source_to_string(nil), do: nil
-  defp source_to_string(atom) when is_atom(atom), do: Atom.to_string(atom)
-  defp source_to_string(other), do: other
 
   # A human chat message. The status read here is UX only — a nicer error
   # for the statuses that cannot accept a message at all. The authority is
@@ -411,6 +363,22 @@ defmodule NestWeb.AgentChannel do
   @impl true
   def handle_in("chat:retry-compaction", _payload, socket) do
     Agents.retry_compaction(socket.assigns.space_id, socket.assigns.name)
+    |> Replies.reply_control(socket)
+  end
+
+  # The jammed provider call's two answers (issue #237). Retry re-sends the same
+  # request; Dismiss closes the turn and returns to idle. The agent is the
+  # disposition authority for both — it refuses with `agent_status_<status>`
+  # unless it is actually jammed — so neither handler decides anything here.
+  @impl true
+  def handle_in("chat:retry", _payload, socket) do
+    Agents.retry_llm(socket.assigns.space_id, socket.assigns.name)
+    |> Replies.reply_control(socket)
+  end
+
+  @impl true
+  def handle_in("chat:dismiss-error", _payload, socket) do
+    Agents.dismiss_llm_error(socket.assigns.space_id, socket.assigns.name)
     |> Replies.reply_control(socket)
   end
 
@@ -513,9 +481,9 @@ defmodule NestWeb.AgentChannel do
           "model" => agent.model,
           "messageCount" => agent.message_count,
           "status" => to_string(agent.status),
-          "partial" => build_partial_payload(agent.partial),
+          "partial" => InitPayload.partial(agent.partial),
           "contextLimit" => agent.context_limit,
-          "contextLimitSource" => source_to_string(agent.context_limit_source),
+          "contextLimitSource" => InitPayload.source_to_string(agent.context_limit_source),
           "currentMode" => agent.current_mode,
           "usage" => agent.usage,
           "pendingMessageCount" => agent.pending_message_count,
@@ -663,7 +631,7 @@ defmodule NestWeb.AgentChannel do
   # streaming state on every sync, which turned a delta gap into an
   # endless sync loop (each reply re-created the gap).
   defp partial_payload(%{"index" => idx} = partial, last_index) when idx > last_index do
-    build_partial_payload(partial)
+    InitPayload.partial(partial)
   end
 
   defp partial_payload(_, _), do: nil

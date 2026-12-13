@@ -44,6 +44,8 @@ defmodule NestWeb.LobbyChannel do
   alias Nest.Vocations
   alias NestWeb.ErrorPayload
   alias NestWeb.InviteJSON
+  alias NestWeb.LobbyChannel.AgentArchive
+  alias NestWeb.LobbyChannel.AgentClone
   alias NestWeb.LobbyChannel.AgentErrors
   alias NestWeb.LobbyChannel.AgentSpawn
   alias NestWeb.LobbyChannel.Authz
@@ -93,12 +95,15 @@ defmodule NestWeb.LobbyChannel do
     {:noreply, socket}
   end
 
-  # Terminal event for a scan. Answer every push waiting on that scan.
-  # The catalog itself already went out via `models_updated`, so there
-  # is no separate client push here.
+  # Terminal event for a scan. Answer every push waiting on that scan with what
+  # the scan achieved — `pending` (providers that never answered) and `failed`
+  # (providers whose fetch errored) — so the client can say the catalog may be
+  # incomplete instead of quietly re-enabling its button. A missing field travels
+  # as nil rather than dropping the event: an unanswered push is a permanently
+  # disabled button. The catalog itself already went out via `models_updated`.
   @impl true
-  def handle_info({:models_scan_complete, %{scan_id: scan_id}}, socket) do
-    {:noreply, answer_scan_waiters(socket, scan_id)}
+  def handle_info({:models_scan_complete, %{scan_id: scan_id} = event}, socket) do
+    {:noreply, answer_scan_waiters(socket, scan_id, event[:pending], event[:failed])}
   end
 
   # A space's agent changed status. The frame arrives on the space topic, so
@@ -128,27 +133,22 @@ defmodule NestWeb.LobbyChannel do
   # delivers it to this client only. Every one of the user's sessions holds
   # its own subscription, so they all get it — and no other user does, which
   # is what the pre-#41 global `"lobby"` broadcast could not promise.
-  @impl true
-  def handle_info({:agent_created, payload}, socket) do
-    push(socket, "agent:created", payload)
-    {:noreply, socket}
-  end
+  #
+  # One clause for all five because the bodies are identical. The event names
+  # are spelled out rather than derived from the tag: they are the client's
+  # contract, and a frame whose name stopped matching its tag would otherwise
+  # reach the browser under an event nothing listens for.
+  @lifecycle_events %{
+    agent_created: "agent:created",
+    agent_stopped: "agent:stopped",
+    agent_archived: "agent:archived",
+    agent_unarchived: "agent:unarchived",
+    agent_updated: "agent:updated"
+  }
 
   @impl true
-  def handle_info({:agent_stopped, payload}, socket) do
-    push(socket, "agent:stopped", payload)
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_info({:agent_archived, payload}, socket) do
-    push(socket, "agent:archived", payload)
-    {:noreply, socket}
-  end
-
-  @impl true
-  def handle_info({:agent_updated, payload}, socket) do
-    push(socket, "agent:updated", payload)
+  def handle_info({tag, payload}, socket) when is_map_key(@lifecycle_events, tag) do
+    push(socket, Map.fetch!(@lifecycle_events, tag), payload)
     {:noreply, socket}
   end
 
@@ -301,13 +301,16 @@ defmodule NestWeb.LobbyChannel do
     }
   end
 
-  # A rescan's terminal event: answer every push waiting on that scan.
-  defp answer_scan_waiters(socket, scan_id) do
-    pending = Map.get(socket.assigns, :pending_rescan, [])
+  # A rescan's terminal event: answer every push waiting on that scan with what
+  # the scan actually achieved. `pending` and `failed` name the providers it is
+  # missing, so the reply claims nothing more than the scan settled.
+  defp answer_scan_waiters(socket, scan_id, pending, failed) do
+    waiting = Map.get(socket.assigns, :pending_rescan, [])
 
-    {matching, rest} = Enum.split_with(pending, fn {id, _ref} -> id == scan_id end)
+    {matching, rest} = Enum.split_with(waiting, fn {id, _ref} -> id == scan_id end)
 
-    Enum.each(matching, fn {_id, ref} -> reply(ref, {:ok, %{"scan_id" => scan_id}}) end)
+    outcome = %{"scan_id" => scan_id, "pending" => pending, "failed" => failed}
+    Enum.each(matching, fn {_id, ref} -> reply(ref, {:ok, outcome}) end)
 
     assign(socket, :pending_rescan, rest)
   end
@@ -423,35 +426,23 @@ defmodule NestWeb.LobbyChannel do
   def handle_in("unarchive_space", _payload, socket),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
+  # Restore an archived agent (and its archived subtree) to the space's active
+  # list. The agent comes back on demand, not eagerly: the rows are unmarked and
+  # every session's sidebar moves it out of its Archived group.
   @impl true
-  def handle_in(
-        "unarchive_agent",
-        %{"name" => name, "space_id" => space_id},
-        socket
-      )
-      when is_binary(name) and is_integer(space_id) do
-    case Authz.authorize_owner_or_shared(space_id, name, socket.assigns.current_user) do
-      {:ok, :owner} ->
-        case Agents.unarchive_agent(space_id, name) do
-          :ok ->
-            {:reply, {:ok, %{}}, socket}
-
-          {:error, {:parent_archived, parent}} ->
-            {:reply, {:error, %{"reason" => "parent_archived", "parent" => parent}}, socket}
-
-          {:error, reason} ->
-            {:reply, {:error, ErrorPayload.from_reason(reason)}, socket}
-        end
-
-      {:ok, :shared} ->
-        {:reply, {:error, %{"reason" => "shared_read_only"}}, socket}
-
-      {:error, reason} ->
-        {:reply, {:error, ErrorPayload.from_reason(reason)}, socket}
-    end
-  end
+  def handle_in("unarchive_agent", payload, socket) when is_map(payload),
+    do: AgentArchive.unarchive_agent(payload, socket)
 
   def handle_in("unarchive_agent", _payload, socket),
+    do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
+
+  # Stop an agent and take it (and its subtree) out of the active tree. The
+  # client confirms first: the stop deletes the agent's scratch directory.
+  @impl true
+  def handle_in("archive_agent", payload, socket) when is_map(payload),
+    do: AgentArchive.archive_agent(payload, socket)
+
+  def handle_in("archive_agent", _payload, socket),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
   # One more agent at the top of a space, a peer of its root (#209).
@@ -460,6 +451,15 @@ defmodule NestWeb.LobbyChannel do
     do: AgentSpawn.spawn_agent(payload, socket)
 
   def handle_in("spawn_agent", _payload, socket),
+    do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
+
+  # Copy an agent as it was at one of its messages (#238): a new agent sharing
+  # the sequence up to that message, idle and untracked.
+  @impl true
+  def handle_in("clone_agent", payload, socket) when is_map(payload),
+    do: AgentClone.clone_agent(payload, socket)
+
+  def handle_in("clone_agent", _payload, socket),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
   # The space feed (`/space/:slug`): its initial read, the composer's send, and

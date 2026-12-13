@@ -337,6 +337,12 @@ defmodule Nest.Agents.Agent.IntrospectionHandler do
       # debtors, sorted, `[]` when nothing is owed — never nil and never
       # absent, so a client cannot mistake "not serialized" for "no debt".
       owed_replies: Machine.owed_senders(state.live.machine),
+      # The provider failure the current phase is showing (issue #237), or nil.
+      # Same phase-gated source as the status payload, so a reload and a live
+      # frame cannot disagree.
+      last_error: Machine.current_failure_payload(state.live.machine),
+      retry_attempt: Machine.retry_attempt(state.live.machine),
+      retry_max: Machine.retry_max(),
       # Direct usage (this agent's own LLM calls), plus the
       # context-window fields the chip needs (see
       # `Broadcasts.Usage.context_usage_map/4`).

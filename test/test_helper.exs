@@ -38,7 +38,13 @@ mimic_modules = [
   {Nest.Agents.Registry, []},
   {Task.Supervisor, []},
   {Nest.Sandbox, []},
-  {Nest.Tools.ShellCmd, []}
+  {Nest.Tools.ShellCmd, []},
+  # `System` is proxied for one assertion: `fspath_test.exs` rejects
+  # `System.cmd/3` to prove `FSPath.canonical/1` forks `realpath` only for a path
+  # that contains a symlink. Proxying a stdlib module for the whole suite is a
+  # real cost, so it was measured: 57 ns/call for `System.monotonic_time/0`
+  # before and after the copy, over 2M calls each — no measurable overhead.
+  {System, []}
 ]
 
 # Copy every module eagerly, in parallel, through the public API. `Mimic.copy/2`

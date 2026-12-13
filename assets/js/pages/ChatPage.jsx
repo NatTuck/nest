@@ -15,6 +15,8 @@ import {
   leaveAgent,
   sendMessage,
   stopMessage,
+  retryTurn,
+  dismissTurnError,
   retryCompaction,
   compactionLoopOk,
   sendCommand,
@@ -24,13 +26,9 @@ import {
   killShellJob,
   fetchShellLog,
   refreshShellJobs,
-  requestInbox,
 } from "../channels";
-import { ChatComposer } from "../components/ChatComposer";
-import { ChatMessages } from "../components/ChatMessages";
-import { ChatTypingIndicator } from "../components/ChatTypingIndicator";
+import { ChatPane } from "./ChatPane";
 import { ChatLoading } from "../components/ChatLoading";
-import { InboxPanel } from "../components/InboxPanel";
 import { PaneContent } from "../components/Pane/PaneContent";
 import { outstandingCount } from "../store/slices/pane";
 import { PanePanel } from "../components/Pane/PanePanel";
@@ -43,10 +41,10 @@ import { useScrollToBottom } from "../hooks/useScrollToBottom";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useOnDesktop } from "../hooks/useOnDesktop";
 import { useAgentMode } from "../hooks/useAgentMode";
+import { useCloneAgent } from "../hooks/useCloneAgent";
 import { buildChatHistory } from "../utils/chatHistory.js";
 import { describeEditError, getStatusLabel } from "../utils/chatErrors.js";
 import { errorText } from "../utils/errorText";
-import { SLASH_COMMANDS } from "../utils/slashCommands.js";
 import { runningJobCount } from "../utils/shellJobs.js";
 
 // Stable empty fallbacks so selector return values are
@@ -146,6 +144,9 @@ export function ChatPage() {
     error,
     compactionError,
     compactionLoop,
+    lastError,
+    retryAttempt,
+    retryMax,
     notification,
     sequenceViolations,
     repairCommand,
@@ -177,6 +178,13 @@ export function ChatPage() {
         error: cache?.error ?? null,
         compactionError: cache?.compactionError ?? null,
         compactionLoop: cache?.compactionLoop ?? null,
+        // The provider failure the agent is showing (issue #237), phase-gated
+        // server-side, and the retry counters its banner needs. `null` means
+        // "no failure is current", which is why the banner renders from
+        // `agentState` and reads these only while that state is up.
+        lastError: cache?.lastError ?? null,
+        retryAttempt: cache?.retryAttempt ?? null,
+        retryMax: cache?.retryMax ?? null,
         notification: cache?.notification ?? null,
         sequenceViolations: cache?.sequenceViolations ?? null,
         repairCommand: cache?.repairCommand ?? null,
@@ -476,6 +484,23 @@ export function ChatPage() {
     });
   };
 
+  // Retry a jammed model call (issue #237). The server re-sends the same
+  // request; a refusal (the agent moved on while the banner was up) is surfaced
+  // the same way every other control-plane refusal is.
+  const handleRetryTurn = () => {
+    retryTurn(name, (err) => {
+      setSendError(err?.reason || "Failed to retry the model call");
+    });
+  };
+
+  // Dismiss a jammed model call: the server closes the turn and returns the
+  // agent to idle.
+  const handleDismissTurnError = () => {
+    dismissTurnError(name, (err) => {
+      setSendError(err?.reason || "Failed to dismiss the model call failure");
+    });
+  };
+
   // Acknowledge a `:compaction_loop_detected` banner. The
   // server transitions the agent back to `:idle` and clears the
   // loop-breaker counter; the user can then send a new message
@@ -496,80 +521,59 @@ export function ChatPage() {
     });
   };
 
+  // Clone the agent as it was at one of its messages (#238). The push, the
+  // navigation to the new agent and the wording of a refusal are the hook's.
+  const handleClone = useCloneAgent({
+    name,
+    spaceId,
+    spaceSlug,
+    setError: setSendError,
+  });
+
   // Show initial loading state while we attempt first join
   if (isUnknown) {
     return <ChatLoading name={name} />;
   }
 
-  // Input is disabled only when the connection is down. While the
-  // agent is busy the composer stays interactive: the message is
-  // queued on the server and delivered at the next turn boundary.
-  const isInputDisabled = status !== "connected";
-
   // The conversation's view of the page: the transcript, the typing indicator,
-  // the inbox and the composer. A fragment, not a wrapper — the column's
-  // children are the page's layout contract (issue #86): the message area is the
-  // column's one `flex-1` scroll region, and the composer and the tab bar sit
-  // outside it.
+  // the inbox and the composer. Extracted to `ChatPane` so the page keeps the
+  // state machine and the pane keeps the layout — the column's children are the
+  // page's layout contract (issue #86), so the pane is a fragment of siblings,
+  // not a wrapper.
   const chatPane = (
-    <>
-      {/* Messages */}
-      <ChatMessages
-        messages={messages}
-        partial={partial}
-        archivedHistory={archivedHistory}
-        lastCompactionIndex={lastCompactionIndex}
-        lastCompactionMarker={lastCompactionMarker}
-        historyError={historyError}
-        onLoadHistory={loadHistoryPage}
-        onLoadOlder={loadOlderHistory}
-        name={name}
-        loading={conversationLoading}
-        setScrollContainerEl={setScrollContainerEl}
-        setMessagesEndEl={setMessagesEndEl}
-      />
-
-      {/* Typing indicator - shown when waiting or generating */}
-      <ChatTypingIndicator
-        waitingForResponse={waitingForResponse}
-        streaming={streaming}
-        executingTools={executingTools}
-      />
-
-      {/* Async agent-to-agent messages queued while the agent is busy. */}
-      <InboxPanel name={name} onFetch={() => requestInbox(name)} />
-
-      {/* Input area with floating Jump to latest button */}
-      <ChatComposer
-        inputValue={inputValue}
-        onChange={setInputValue}
-        onSend={handleSendMessage}
-        onStop={handleStopMessage}
-        isBusy={isAgentBusy}
-        stopping={stopping}
-        disabled={isInputDisabled}
-        frozen={
-          agentState === "compaction_failed" ||
-          agentState === "compaction_loop_detected" ||
-          agentState === "context_overflow" ||
-          agentState === "model_missing" ||
-          agentState === "needs_repair"
-        }
-        placeholder={
-          status === "connected"
-            ? "Type a message..."
-            : "Connect to send messages..."
-        }
-        modes={availableModes}
-        mode={currentMode ?? defaultMode}
-        onModeChange={handleModeChange}
-        history={history}
-        commands={SLASH_COMMANDS}
-        hasNewContent={hasNewContent}
-        isAtBottom={isAtBottom}
-        jumpToBottom={jumpToBottom}
-      />
-    </>
+    <ChatPane
+      name={name}
+      messages={messages}
+      partial={partial}
+      archivedHistory={archivedHistory}
+      lastCompactionIndex={lastCompactionIndex}
+      lastCompactionMarker={lastCompactionMarker}
+      historyError={historyError}
+      onLoadHistory={loadHistoryPage}
+      onLoadOlder={loadOlderHistory}
+      onClone={handleClone}
+      loading={conversationLoading}
+      setScrollContainerEl={setScrollContainerEl}
+      setMessagesEndEl={setMessagesEndEl}
+      waitingForResponse={waitingForResponse}
+      streaming={streaming}
+      executingTools={executingTools}
+      agentState={agentState}
+      status={status}
+      inputValue={inputValue}
+      onChangeInput={setInputValue}
+      onSend={handleSendMessage}
+      onStop={handleStopMessage}
+      isBusy={isAgentBusy}
+      stopping={stopping}
+      modes={availableModes}
+      mode={currentMode ?? defaultMode}
+      onModeChange={handleModeChange}
+      history={history}
+      hasNewContent={hasNewContent}
+      isAtBottom={isAtBottom}
+      jumpToBottom={jumpToBottom}
+    />
   );
 
   return (
@@ -601,6 +605,9 @@ export function ChatPage() {
           error={error}
           compactionError={compactionError}
           compactionLoop={compactionLoop}
+          lastError={lastError}
+          retryAttempt={retryAttempt}
+          retryMax={retryMax}
           notification={notification}
           sendError={sendError}
           sequenceViolations={sequenceViolations}
@@ -617,6 +624,8 @@ export function ChatPage() {
           onRetry={handleRetry}
           onDismiss={handleDismissError}
           onRetryCompaction={handleRetryCompaction}
+          onRetryTurn={handleRetryTurn}
+          onDismissTurnError={handleDismissTurnError}
           onCompactionLoopOk={handleCompactionLoopOk}
           onReload={handleReloadAgent}
           onClearNotification={() =>

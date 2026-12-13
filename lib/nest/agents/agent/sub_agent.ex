@@ -118,7 +118,13 @@ defmodule Nest.Agents.Agent.SubAgent do
   Spawn a child of `state` and register it when it has a `query` to answer.
   Unifies the old `clone_agent` (via `clone_context: true`) and the fresh
   `spawn_agent`. `opts` carries `name`, `vocation` (slug), `clone_context`,
-  `query`, and `archive`.
+  `query`, `fork_at` and `archive`.
+
+  `fork_at` is a message index and applies to a `clone_context` spawn only: it
+  forks the parent as it was at that message instead of at its tail, which is
+  how the manual clone (`Nest.Agents.clone_agent/3`) reuses this path rather
+  than adding a second one. A clone the human asked for carries no `query`, so
+  `track_child/2` leaves it untracked and the parent never waits for it.
 
   The caller's pid is part of the call's shape but is no longer stored: the
   child's outcome goes to the parent's own inbox (§2.1), so nothing has to be
@@ -211,6 +217,10 @@ defmodule Nest.Agents.Agent.SubAgent do
             Map.get(opts, :query, ""),
             model_override,
             mode: Map.get(opts, :mode),
+            # A message index forks the parent as it was at that message, which
+            # is the manual clone (`Nest.Agents.clone_agent/3`); omitted is the
+            # `agents-spawn` clone at the parent's tail.
+            fork_at: Map.get(opts, :fork_at),
             # A clone inherits the parent's vocation unless one is named here;
             # the supervisor resolves and whitelists a named one, and refuses
             # one it cannot honour. Dropping the argument (as this did) made

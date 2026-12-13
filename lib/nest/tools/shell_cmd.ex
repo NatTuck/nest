@@ -293,10 +293,10 @@ defmodule Nest.Tools.ShellCmd do
     # all.
     #
     # `Nest.ConfigFile.error/1` rather than `Sandbox.workspace_error/1`:
-    # the latter canonicalises the path, and `FSPath.canonical/1` shells out to
-    # `realpath` — a fork per command on the hottest path in the system. The
-    # other two arms of `workspace_error/1` are covered here already (`File.dir?`)
-    # or cannot occur (a workspace at or under `/tmp` is refused at creation).
+    # the latter canonicalises the path — a walk of the filesystem, per command on
+    # the hottest path in the system — and its other two arms are covered here
+    # already (`File.dir?`) or cannot occur (a workspace at or under `/tmp` is
+    # refused at creation).
     # `File.dir?` first, matching `Sandbox.workspace_error/1`'s order: a workspace
     # path that is a regular file should say the directory does not exist, not
     # name a config file inside something that is not a directory.

@@ -11,6 +11,7 @@ defmodule NestWeb.AgentChannelChatTest do
   import ExUnit.CaptureLog
   import Mimic
 
+  alias Nest.Agents.Agent
   alias Nest.Agents.Supervisor
   alias Nest.LLM.MockClient
   alias Nest.LLM.Preflight
@@ -210,12 +211,14 @@ defmodule NestWeb.AgentChannelChatTest do
   end
 
   describe "chat:error event" do
-    test "broadcasts error with index and content", %{socket: socket} do
-      # Mock the LLM to fail. `Client.run/2` always returns
-      # `{:ok, stream}` per the behaviour; errors are surfaced as
-      # `{:error, _}` events inside the stream, which the agent
-      # captures in the reducer's `error` field and routes to
-      # `handle_failed_response/3`.
+    test "a provider failure is a turn error with no message index", %{socket: socket} do
+      # Issue #237: the failure appends nothing, so there is no index to name,
+      # and the frame carries `turnError` so the client keeps it off the
+      # connection-error banner (whose Retry rejoins the channel and does
+      # nothing for a model failure).
+      #
+      # A bare string is not a retryable shape (`Runner.retryable?/1` fails
+      # closed), so this jams immediately rather than retrying first.
       MockClient.set_error("model unavailable")
 
       log =
@@ -224,19 +227,110 @@ defmodule NestWeb.AgentChannelChatTest do
           assert_reply ref, :ok, %{}
 
           assert_push "chat:error", payload, 1_000
-          assert payload["index"] == 2
-          assert payload["content"] =~ "unavailable" or payload["content"] =~ "error"
+          assert payload["index"] == nil
+          assert payload["turnError"] == true
+          assert payload["compactionError"] == false
+          assert payload["content"] =~ "model unavailable"
+          assert payload["content"] =~ "[Source: Machine.Retry.error/3]"
 
-          # The error assistant append is followed by the agent's
-          # transition back to idle; wait for it so the turn is done
-          # before the test exits.
-          assert_push "chat:status", %{status: "idle"}, 100
+          # The jam is the phase that follows. Its status frame is what renders
+          # the banner's Retry/Dismiss, and it carries the failure so a client
+          # that reloads can render it too.
+          # The status payload's keys are atoms here: unlike `chat:error`,
+          # which the channel builds as a string-keyed map, this is the server's
+          # own map passed straight through.
+          assert_push "chat:status", %{status: "llm_failed"} = status, 1_000
+          assert status[:lastError][:message] =~ "model unavailable"
+          assert status[:retryAttempt] == 1
+          assert status[:retryMax] == 3
         end)
 
-      # Verify the error was logged with the correct message
       assert log =~ "chat:error"
-      assert log =~ "Turn.run/2"
+      assert log =~ "Machine.Retry.error/3"
       assert log =~ "model unavailable"
+    end
+  end
+
+  describe "the jammed model call's two buttons" do
+    test "retry re-sends the same request, and dismiss closes the turn", %{
+      socket: socket,
+      agent_id: id,
+      space_id: space_id
+    } do
+      # A bare string is non-retryable, so each failure below jams at once —
+      # which is the state these two pushes exist for.
+      MockClient.set_error("bad request")
+      MockClient.set_response("Recovered")
+
+      capture_log(fn ->
+        ref = push(socket, "chat:message", %{"content" => "Hello"})
+        assert_reply ref, :ok, %{}
+        assert_push "chat:status", %{status: "llm_failed"}, 1_000
+
+        # Retry: the same request goes out again, so the transcript gains one
+        # assistant row and *no* second user row.
+        ref = push(socket, "chat:retry", %{})
+        assert_reply ref, :ok, %{}
+        assert_push "chat:message", %{"role" => "assistant"}, 1_000
+        assert_push "chat:status", %{status: "idle"}, 1_000
+      end)
+
+      {:ok, pid} = Supervisor.get_agent(space_id, id)
+
+      assert [
+               {:system, _},
+               {:user, _},
+               {:assistant, %{parts: [%Part.Text{text: "Recovered"}]}}
+             ] = Agent.get_messages(pid)
+
+      # Dismiss: jam again, then close the turn. The terminal heal appends
+      # exactly one bridge row, so the tail lands on an assistant and the next
+      # message appends cleanly.
+      MockClient.set_error("bad request")
+
+      capture_log(fn ->
+        ref = push(socket, "chat:message", %{"content" => "Again"})
+        assert_reply ref, :ok, %{}
+        assert_push "chat:status", %{status: "llm_failed"}, 1_000
+
+        ref = push(socket, "chat:dismiss-error", %{})
+        assert_reply ref, :ok, %{}
+        assert_push "chat:status", %{status: "idle"}, 1_000
+      end)
+
+      assert [
+               {:system, _},
+               {:user, _},
+               {:assistant, _},
+               {:user, _},
+               {:assistant, _}
+             ] = Agent.get_messages(pid)
+    end
+
+    test "both are refused with a warning when the agent is not jammed", %{
+      socket: socket,
+      init: init
+    } do
+      # The agent is the disposition authority; a stale banner (or a second
+      # client) gets `:ok` and a warning rather than a silent no-op.
+      #
+      # `init` is the join payload for a fresh agent, so this also pins the
+      # three keys the banner reads on a reload: present, and `nil`/budget.
+      assert init["lastError"] == nil
+      assert init["retryAttempt"] == nil
+      assert init["retryMax"] == 3
+
+      log =
+        capture_log(fn ->
+          ref = push(socket, "chat:retry", %{})
+          assert_reply ref, :ok, %{}
+
+          ref = push(socket, "chat:dismiss-error", %{})
+          assert_reply ref, :ok, %{}
+        end)
+
+      assert log =~ "retry_llm ignored"
+      assert log =~ "dismiss_llm_error ignored"
     end
   end
 

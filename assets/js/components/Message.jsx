@@ -57,7 +57,7 @@ import {
   mediaFromParts,
 } from "../utils/messageParts.js";
 
-function Message({ message, agentName }) {
+function Message({ message, agentName, onClone }) {
   const isUser = message.role === "user";
   const isSystem = message.role === "system";
   const isTool = message.role === "tool";
@@ -220,11 +220,30 @@ function Message({ message, agentName }) {
         />
         {/* Actions row. The copy control lives at the bottom of the
             bubble, below everything it copies, so its position matches
-            its payload (the whole message except thinking). */}
+            its payload (the whole message except thinking).
+
+            A completed assistant row also offers the clone (#238): the
+            agent as it was at this message, as a new agent. It is not
+            offered on a streaming row — the message is not finished, so
+            there is nothing settled to fork from — nor on any other role,
+            because a clone is a copy of what the *model* had said and been
+            told up to here. */}
         <div
           data-testid="message-actions"
-          className="mt-2 flex items-center justify-end"
+          className="mt-2 flex items-center justify-end gap-1"
         >
+          {onClone && !isPartial && message.role === "assistant" && (
+            <button
+              type="button"
+              onClick={() => onClone(message.index)}
+              aria-label="Clone from here"
+              title="Clone this agent as it was at this message"
+              className="inline-flex items-center justify-center gap-1 rounded px-2 h-11 text-xs text-gray-400 hover:text-gray-700 hover:bg-gray-200 transition-colors lg:h-6"
+            >
+              <CloneIcon />
+              Clone from here
+            </button>
+          )}
           <CopyButton
             getText={() => messageToMarkdown(message)}
             label="Copy message"
@@ -241,6 +260,25 @@ function Message({ message, agentName }) {
         )}
       </div>
     </div>
+  );
+}
+
+function CloneIcon() {
+  return (
+    <svg
+      className="w-4 h-4"
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={2}
+        d="M8 7V5a2 2 0 012-2h9a2 2 0 012 2v9a2 2 0 01-2 2h-2M5 8h9a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2v-9a2 2 0 012-2z"
+      />
+    </svg>
   );
 }
 

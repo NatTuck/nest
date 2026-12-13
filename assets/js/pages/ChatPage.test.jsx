@@ -93,6 +93,7 @@ vi.mock("../store", () => {
 // Mock channels — ChatPage calls joinAgent/leaveAgent on mount.
 const mocks = vi.hoisted(() => ({
   editAgent: vi.fn(),
+  cloneAgent: vi.fn(),
 }));
 
 // The scroll hook's return value, varied per test. `useScrollToBottom`
@@ -131,6 +132,7 @@ vi.mock("../channels", async () => {
     compactionLoopOk: vi.fn(),
     sendCommand: vi.fn(),
     editAgent: mocks.editAgent,
+    cloneAgent: mocks.cloneAgent,
   };
 });
 
@@ -1555,6 +1557,48 @@ describe("ChatPage error display", () => {
     expect(screen.getByText("LLM returned empty summary")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: /retry compaction/i }),
+    ).toBeInTheDocument();
+  });
+
+  it("renders a jammed model call with both buttons and leaves the composer enabled", () => {
+    // Issue #237: a jammed provider call is a *turn* failure, not a connection
+    // one. The banner offers the two real answers — Retry re-sends, Dismiss
+    // closes the turn — and the composer stays usable: the agent is not
+    // disconnected, and the server refuses a send with its own sentence.
+    mockAgentsCache = {
+      "test-agent": {
+        status: "connected",
+        agentState: "llm_failed",
+        error: null,
+        lastError: { message: "Error: HTTP 503: overloaded", attempt: 4 },
+        retryAttempt: 4,
+        retryMax: 3,
+        messages: [],
+        model: { name: "qwen3.5-plus" },
+      },
+    };
+
+    renderChat();
+
+    expect(screen.getByText("Model call failed")).toBeInTheDocument();
+    expect(screen.getByText(/HTTP 503: overloaded/)).toBeInTheDocument();
+    expect(screen.getByText(/4 of 4 attempts failed/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).not.toBeDisabled();
+
+    // The handler is wired: with no channel open, Retry's refusal surfaces
+    // instead of the click being swallowed.
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
+    });
+    expect(
+      screen.getByText("Failed to retry the model call"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    });
+    expect(
+      screen.getByText("Failed to dismiss the model call failure"),
     ).toBeInTheDocument();
   });
 });
@@ -2983,5 +3027,82 @@ describe("ChatPage pane as a phone tab (#169)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Agent details/ }));
     expect(screen.queryByRole("tab", { name: "Pane" })).toBeNull();
     expect(screen.getByLabelText("Message")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPage cloning an agent from a message (#238)", () => {
+  // The page owns the push and the navigation: the server makes the clone and
+  // replies with the name it generated, and the reader goes there — a clone is
+  // idle with nothing to show, so staying on the parent's transcript would look
+  // like the click did nothing.
+  beforeEach(() => {
+    mocks.cloneAgent.mockReset();
+    mockAgentsCache = {
+      "test-agent": {
+        status: "connected",
+        agentState: "idle",
+        messages: [
+          { index: 0, role: "user", parts: [{ kind: "text", text: "hello" }] },
+          {
+            index: 1,
+            role: "assistant",
+            parts: [{ kind: "text", text: "hi there" }],
+          },
+        ],
+      },
+    };
+  });
+
+  const cloneFromTheReply = () => {
+    const button = screen.getByRole("button", { name: /clone from here/i });
+    fireEvent.click(button);
+    const [, spaceId, index, onOk, onError] = mocks.cloneAgent.mock.calls[0];
+    return { spaceId, index, onOk, onError };
+  };
+
+  it("pushes the agent, its space and the message's index, then goes to the clone", () => {
+    renderChat();
+
+    const { spaceId, index, onOk } = cloneFromTheReply();
+
+    expect(mocks.cloneAgent).toHaveBeenCalledWith(
+      "test-agent",
+      1,
+      expect.any(Number),
+      expect.any(Function),
+      expect.any(Function),
+    );
+    // The index is the message the button was on, and the space is the route's.
+    expect(spaceId).toBe(1);
+    expect(index).toBe(1);
+
+    act(() => onOk({ name: "brave-copy" }));
+
+    // The route moved to the clone: the tab title names it, which is the page's
+    // own statement of which agent it is showing.
+    expect(document.title).toBe("vampire · My Space · brave-copy");
+  });
+
+  it("says so when the reply carries no name, instead of going nowhere", () => {
+    renderChat();
+
+    const { onOk } = cloneFromTheReply();
+    act(() => onOk({}));
+
+    expect(
+      screen.getByText(/did not name it, so there is nowhere to go/i),
+    ).toBeInTheDocument();
+    expect(document.title).toBe("vampire · My Space · test-agent");
+  });
+
+  it("shows the server's refusal on the page", () => {
+    renderChat();
+
+    const { onError } = cloneFromTheReply();
+    act(() => onError({ reason: "index_not_found" }));
+
+    expect(
+      screen.getByText(/no longer in this agent's history/i),
+    ).toBeInTheDocument();
   });
 });

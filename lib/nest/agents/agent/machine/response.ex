@@ -23,6 +23,7 @@ defmodule Nest.Agents.Agent.Machine.Response do
   alias Nest.Agents.Agent.Machine.Compaction
   alias Nest.Agents.Agent.Machine.Phase
   alias Nest.Agents.Agent.Machine.ReplyReminder
+  alias Nest.Agents.Agent.Machine.Retry
   alias Nest.Agents.Agent.Machine.Turn, as: ResponseClassifier
   alias Nest.Agents.Agent.NoticePairInjector
   alias Nest.Agents.Agent.Turn.BudgetReminder
@@ -140,9 +141,17 @@ defmodule Nest.Agents.Agent.Machine.Response do
     end
   end
 
+  # A response with no content is a provider hiccup, not a turn-ending failure:
+  # it takes the retry funnel (`retryable?: true`), so it is retried like a
+  # dropped stream and jams only once the budget is spent. Chosen over the
+  # reprompt machinery (`reprompt_decision/2`, which `:truncated`/`:silent` use)
+  # because a reprompt costs an iteration *and* a nudge row, while this costs
+  # one request.
   defp branch(:empty_assistant, m, _response, _assistant_msg, base) do
-    msg = "The model returned a response with no content."
-    Phase.rest(m, :chat, :empty_assistant, base ++ [{:llm_error, msg}, {:drain_inbox}])
+    {:ok, actions, machine} =
+      Retry.error(m, "The model returned a response with no content.", true)
+
+    {:ok, base ++ actions, machine}
   end
 
   defp branch(kind, m, _response, assistant_msg, base) when kind in [:truncated, :silent] do

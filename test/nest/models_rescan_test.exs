@@ -42,6 +42,7 @@ defmodule Nest.ModelsRescanTest do
     %{
       id: Keyword.get(opts, :id, 1),
       pending: MapSet.new(pending),
+      failed: MapSet.new(),
       auto_models: auto_models,
       context_limits: context_limits,
       timer: Keyword.get(opts, :timer),
@@ -129,6 +130,22 @@ defmodule Nest.ModelsRescanTest do
         end)
 
       # The failure is surfaced, not swallowed silently.
+      assert log =~ "provider a failed"
+    end
+
+    test "records the failing provider so the completion can report it" do
+      log =
+        capture_log(fn ->
+          state = handle_failure(state(scan(["a", "b"])), "a", :timeout)
+
+          # "b" is still pending, so the scan is live — and it remembers that "a"
+          # failed rather than answered. That difference is what the terminal
+          # event reports: a provider that settled by failing leaves the catalog
+          # missing its models exactly as an unanswered one does.
+          assert state.scan.pending == MapSet.new(["b"])
+          assert state.scan.failed == MapSet.new(["a"])
+        end)
+
       assert log =~ "provider a failed"
     end
   end

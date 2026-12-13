@@ -195,6 +195,50 @@ export function describeCreateError(err) {
   }
 }
 
+/**
+ * Map an `archive_agent` error reply to a sentence (#238).
+ *
+ * The confirm dialog's own refusals: an agent that is already gone
+ * (`not_found`), a shared agent the caller may read but not dispose of
+ * (`shared_read_only`), and one this user may not touch at all (`forbidden`).
+ */
+export function describeArchiveError(err) {
+  switch (err?.reason) {
+    case "not_found":
+      return "This agent no longer exists.";
+    case "shared_read_only":
+      return "This agent is shared with you — you can read it, but not archive it.";
+    case "forbidden":
+      return "You cannot archive this agent.";
+    default:
+      return err?.message || "Failed to archive the agent.";
+  }
+}
+
+/**
+ * Map a `clone_agent` error reply to a sentence (#238).
+ *
+ * The refusals the click can really hit: a stale page whose message is gone
+ * (`index_not_found`), an agent that has been deleted (`not_found`), a shared
+ * agent the caller may read but not copy (`shared_read_only`), and one this user
+ * may not touch at all (`forbidden`). Anything else is the server's own
+ * `clone_failed`, which carries its reason in `message`.
+ */
+export function describeCloneError(err) {
+  switch (err?.reason) {
+    case "index_not_found":
+      return "That message is no longer in this agent's history, so there is nothing to clone from.";
+    case "not_found":
+      return "This agent no longer exists.";
+    case "shared_read_only":
+      return "This agent is shared with you — you can read it, but not clone it.";
+    case "forbidden":
+      return "You cannot clone this agent.";
+    default:
+      return err?.message || "Failed to clone the agent.";
+  }
+}
+
 // The server's status names, said as the state they are. A status this build
 // does not know still gets a sentence: "busy" is true of every one of them.
 const AGENT_STATUS_TEXT = {
@@ -203,6 +247,8 @@ const AGENT_STATUS_TEXT = {
   compacting: "compacting the conversation",
   compaction_failed: "waiting for a compaction retry",
   compaction_loop_detected: "waiting for a compaction loop to be acknowledged",
+  retrying: "retrying a failed model call",
+  llm_failed: "waiting for a failed model call to be retried or dismissed",
   context_overflow: "out of context",
   needs_repair: "waiting for its messages to be repaired",
   model_missing: "missing a model",

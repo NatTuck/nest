@@ -38,16 +38,16 @@ defmodule Nest.Models do
   the fan-out for P providers (#71).
 
   Every scan ends with **exactly one** terminal broadcast,
-  `{:models_scan_complete, %{scan_id: id, models: payload}}`:
-  emitted when the last pending provider answers, or when the
-  scan's deadline fires with providers still pending. That deadline is
-  `Nest.Models.ScanBudget`'s: the `/models` fetch budget, plus room for
-  the probes when the scan probes at all. The scan
-  stays alive after the deadline so late answers still produce
-  `models_updated` (one more, when the last of them lands), but no
-  second completion is emitted. The deadline timer is cancelled when
-  a scan finishes (or is replaced), so a stale timer can never
-  announce completion for a later scan.
+  `{:models_scan_complete, %{scan_id: id, models: payload, pending: names, failed: names}}`,
+  emitted when the last pending provider settles or when the scan's deadline
+  fires with providers still pending. `pending` names the providers that never
+  answered and `failed` the ones whose `/models` fetch errored; either being
+  non-empty means the catalog is missing that provider. That deadline is
+  `Nest.Models.ScanBudget`'s — the `/models` fetch budget plus room for the
+  probes — and the scan stays alive after it so late answers still produce
+  `models_updated` (one more, when the last of them lands), but no second
+  completion is emitted. The timer is cancelled when a scan finishes (or is
+  replaced), so a stale timer can never announce completion for a later scan.
 
   ## Reads
 
@@ -60,8 +60,7 @@ defmodule Nest.Models do
   once per scan, when it completes (payload matches `list/0`'s shape —
   string-keyed JSON-safe map), plus `reload_static/0`'s immediate
   broadcast when no scan is running. Each scan also emits exactly
-  one terminal `{:models_scan_complete, %{scan_id: id, models: payload}}`
-  (see "Streaming scans").
+  one terminal `{:models_scan_complete, _}` (see "Streaming scans").
 
   The standard sub-then-list flow:
 
@@ -75,10 +74,10 @@ defmodule Nest.Models do
   ## Partial failure
 
   Auto-discovery providers fail independently. A provider returning
-  HTTP 500 or timing out is logged and dropped from that scan's
-  results. If all providers fail, the scan completes with empty
-  auto-discovered maps and the cache falls back to
-  `static_config.models` only.
+  HTTP 500 or timing out is logged, dropped from that scan's results,
+  and named in the completion's `failed` list. If all providers fail,
+  the scan completes with empty auto-discovered maps and the cache
+  falls back to `static_config.models` only.
   """
 
   use GenServer
@@ -317,6 +316,7 @@ defmodule Nest.Models do
             scan
             |> drop_provider(name)
             |> Map.put(:pending, MapSet.delete(pending, name))
+            |> Map.update!(:failed, &MapSet.put(&1, name))
 
           handle_provider_progress(state, scan)
         else
@@ -337,13 +337,12 @@ defmodule Nest.Models do
         {:noreply, state}
 
       scan ->
-        # The scan's deadline with providers still pending: broadcast
-        # the list as it stands and announce this scan's one terminal
-        # completion now. The scan stays alive so late answers still
-        # produce `models_updated` (one, when the last of them lands),
-        # but no second completion is emitted.
+        # The scan's deadline with providers still pending: broadcast the list as
+        # it stands and announce this scan's one terminal completion now. The
+        # scan stays alive so late answers still produce `models_updated` (one,
+        # when the last of them lands), but no second completion is emitted.
         state = %{state | scan: %{scan | deadline_fired: true, timer: nil}}
-        {:noreply, announce_complete(state, scan.id)}
+        {:noreply, announce_complete(state, scan.id, sorted(scan.pending), sorted(scan.failed))}
     end
   end
 
@@ -406,14 +405,12 @@ defmodule Nest.Models do
     end
   end
 
-  # A provider's answer (or failure) has been folded into the scan.
-  # Only the last pending provider ends the scan and broadcasts: the
-  # intermediate answers are deliberately silent (#71). A broadcast per
-  # provider meant P frames for one scan, and every lobby channel process
-  # forwards each one to its own client, so a scan with P providers and C
-  # joined clients cost P×C frames — and every client had to merge P
-  # partial lists to reach the answer the last one already carried, since
-  # the payload is the whole catalog either way.
+  # A provider's answer (or failure) has been folded into the scan. Only the last
+  # pending provider ends the scan and broadcasts: the intermediate answers are
+  # deliberately silent (#71). A broadcast per provider meant P frames for one
+  # scan, and every lobby channel forwards each to its own client, so a scan with
+  # P providers and C clients cost P×C frames — and every client had to merge P
+  # partial lists to reach the answer the last one already carried.
   defp handle_provider_progress(state, scan) do
     state = %{state | scan: scan}
 
@@ -450,11 +447,6 @@ defmodule Nest.Models do
   # a permanent no-op.
   defp start_scan(%{scan: %{deadline_fired: false}} = state), do: state
 
-  defp start_scan(%{scan: %{timer: timer}} = state) when is_reference(timer) do
-    Process.cancel_timer(timer)
-    do_start_scan(state)
-  end
-
   defp start_scan(state), do: do_start_scan(state)
 
   defp do_start_scan(state) do
@@ -477,6 +469,7 @@ defmodule Nest.Models do
     scan = %{
       id: scan_id,
       pending: names,
+      failed: MapSet.new(),
       auto_models: auto_models,
       context_limits: context_limits,
       timer: nil,
@@ -512,8 +505,13 @@ defmodule Nest.Models do
   defp run_provider_query(provider, parent, deadline) do
     Task.async(fn ->
       try do
-        {models, limits} = query_provider(provider, deadline)
-        send(parent, {:models_provider_result, provider.name, models, limits})
+        case query_provider(provider, deadline) do
+          {:ok, models, limits} ->
+            send(parent, {:models_provider_result, provider.name, models, limits})
+
+          {:error, reason} ->
+            send(parent, {:models_provider_failed, provider.name, reason})
+        end
       rescue
         e -> send(parent, {:models_provider_failed, provider.name, e})
       catch
@@ -533,27 +531,28 @@ defmodule Nest.Models do
     Phoenix.PubSub.broadcast(Nest.PubSub, "models", {:models_updated, payload})
   end
 
-  # Broadcast the current list and this scan's single terminal
-  # completion event. Called when the last provider answers, when a
-  # scan has no providers, or when the deadline fires.
-  defp announce_complete(state, scan_id) do
+  # Broadcast the current list and this scan's single terminal completion
+  # event. `pending` and `failed` are passed in (not read off `state`, which
+  # `finalize_scan/1` clears) and already sorted.
+  defp announce_complete(state, scan_id, pending, failed) do
     payload = Catalog.build(state)
     broadcast_payload(payload)
 
-    Phoenix.PubSub.broadcast(
-      Nest.PubSub,
-      "models",
-      {:models_scan_complete, %{scan_id: scan_id, models: payload}}
-    )
+    outcome = %{scan_id: scan_id, models: payload, pending: pending, failed: failed}
+    Phoenix.PubSub.broadcast(Nest.PubSub, "models", {:models_scan_complete, outcome})
 
     state
   end
 
-  # Every provider has answered (or the scan had no providers): fold
-  # the accumulator into the canonical cache, cancel the deadline
-  # timer, and end the scan. Emits the completion event unless the
-  # deadline already did. The deadline message becomes a no-op once
-  # `scan` is nil.
+  # The scan's name sets as the event carries them: sorted, because
+  # `MapSet.to_list/1` has no order and these lists reach the client.
+  defp sorted(names), do: names |> MapSet.to_list() |> Enum.sort()
+
+  # Every provider has settled (or the scan had no providers): fold the
+  # accumulator into the canonical cache, cancel the deadline timer, and end the
+  # scan. Emits the completion event — `pending` empty, `failed` naming the
+  # providers whose fetch errored — unless the deadline already did. The
+  # deadline message becomes a no-op once `scan` is nil.
   defp finalize_scan(%{scan: scan} = state) when scan != nil do
     if is_reference(scan.timer), do: Process.cancel_timer(scan.timer)
 
@@ -572,7 +571,7 @@ defmodule Nest.Models do
       broadcast(state)
       state
     else
-      announce_complete(state, scan.id)
+      announce_complete(state, scan.id, [], sorted(scan.failed))
     end
   end
 
@@ -596,14 +595,15 @@ defmodule Nest.Models do
   #
   # The discovery pass extracts the model names, their context-limit source +
   # value, and their multi-modal input support from that one body. Returns
-  # `{models_map, limits_map}` where `models_map` is keyed by
-  # `{provider_name, model_name}` — a model name alone is not an identity, and
-  # two providers serving the same name must both survive the merge — and has
-  # `%DotConfig.Model{}` values, and `limits_map` has
+  # `{:ok, models_map, limits_map}`: `models_map` is keyed by
+  # `{provider_name, model_name}` — a name alone is not an identity, and two
+  # providers serving the same name must both survive the merge — and holds
+  # `%DotConfig.Model{}` values; `limits_map` has
   # `%{provider_name => %{model_id => {source, limit}}}` shape.
   #
-  # Empty maps on failure (`ChatModel.list_models_with_metadata/1` swallows
-  # transport errors and returns `[]`).
+  # `{:error, reason}` when the fetch itself failed: a provider that is down
+  # must be reported as such, not as a provider with no models (see
+  # `ChatModel.list_models_with_metadata_result/1`).
   #
   # A model costs a probe only when the body published no modality *and* the
   # provider opted in with `probe-multimodal` — the gate `MultiModal.resolve/4`
@@ -613,14 +613,14 @@ defmodule Nest.Models do
   # That is what lets completion mean what it says: by the time it fires, no
   # probe for this scan is still outstanding.
   defp query_provider(provider, deadline) do
-    entries = ChatModel.list_models_with_metadata(provider)
+    with {:ok, entries} <- ChatModel.list_models_with_metadata_result(provider) do
+      limits =
+        entries
+        |> Enum.reject(&is_nil(&1.source))
+        |> Map.new(fn entry -> {entry.name, {entry.source, entry.limit}} end)
 
-    limits =
-      entries
-      |> Enum.reject(&is_nil(&1.source))
-      |> Map.new(fn entry -> {entry.name, {entry.source, entry.limit}} end)
-
-    {Map.new(model_pairs(provider, entries, deadline)), %{provider.name => limits}}
+      {:ok, Map.new(model_pairs(provider, entries, deadline)), %{provider.name => limits}}
+    end
   end
 
   # One `{key, model}` pair per discovered entry, built concurrently.

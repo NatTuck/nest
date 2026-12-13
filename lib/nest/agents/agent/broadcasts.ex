@@ -176,6 +176,17 @@ defmodule Nest.Agents.Agent.Broadcasts do
   def agent_archived(space_id, payload), do: lifecycle(space_id, :agent_archived, payload)
 
   @doc """
+  Announce that an agent — and, because restoring walks the archived subtree,
+  every agent restored with it — is back in the space's active list. See
+  `agent_created/2` for the topic and audience: this is a lifecycle frame, so it
+  rides the space topic like `agent_archived/2` and reaches only clients that can
+  see the space.
+  """
+  @spec agent_unarchived(integer(), map()) :: :ok
+  def agent_unarchived(space_id, payload),
+    do: lifecycle(space_id, :agent_unarchived, payload)
+
+  @doc """
   Announce that an agent's model or workspace changed. See
   `agent_created/2` for the topic and audience.
   """
@@ -216,6 +227,38 @@ defmodule Nest.Agents.Agent.Broadcasts do
       PubSub,
       topic(space_id, name),
       {:chat_error, %{index: message_index, content: content}}
+    )
+  end
+
+  # A provider failure (issue #237): the model call failed, which is a *turn*
+  # problem rather than a connection one. The `turnError: true` marker is what
+  # lets the JS channel handler keep it off `setAgentError` (which would flip the
+  # connection-level status to "error" and disable the composer for a connection
+  # that is perfectly fine) and route it to the turn's own banner, which offers
+  # Retry and Dismiss.
+  #
+  # `index` is always `nil`: no message was appended — that is the whole point of
+  # the issue — so there is no index to name. The message also rides the status
+  # payload (`lastError`), so a client that reloads while the agent is jammed
+  # still renders it; this frame is what arrives first, and what tells a client
+  # to drop the partial the failed attempt had streamed.
+  @doc """
+  Broadcast a provider-failure `chat:error` event.
+
+  Distinct from `error/3,4` because the failure is the *attempt's*: the agent
+  retries it or jams, and neither appends a message. The frame carries the
+  `turnError` marker so the client renders it on the turn's banner.
+  """
+  @spec turn_error(integer(), String.t(), String.t(), String.t()) :: :ok
+  def turn_error(space_id, name, error_msg, source) do
+    Timeline.error(space_id, name, error_msg, source)
+    tagged = tag_source(error_msg, source)
+    log_error(space_id, name, nil, error_msg, source)
+
+    Phoenix.PubSub.broadcast(
+      PubSub,
+      topic(space_id, name),
+      {:chat_error, %{index: nil, content: tagged, turnError: true}}
     )
   end
 
@@ -554,6 +597,15 @@ defmodule Nest.Agents.Agent.Broadcasts do
       # state we are hiding. Always a list — `[]` when nothing is owed — so a
       # missing key can never render as "no debt".
       owedReplies: Machine.owed_senders(live.machine),
+      # The provider failure the current phase is showing (issue #237), or `nil`
+      # when none. `Machine.current_failure/1` is phase-gated, so this can never
+      # be a stale failure from an earlier attempt; `retryAttempt`/`retryMax`
+      # let the banner say which try this is while the agent is between
+      # attempts. All three are always present, `nil` included, so a client can
+      # never mistake an absent key for "no failure".
+      lastError: Machine.current_failure_payload(live.machine),
+      retryAttempt: Machine.retry_attempt(live.machine),
+      retryMax: Machine.retry_max(),
       model: model_payload(state.model),
       workspacePath: Mounts.workspace(state.mounts),
       contextLimit: metrics.context_limit,

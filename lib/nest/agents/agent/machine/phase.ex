@@ -43,6 +43,7 @@ defmodule Nest.Agents.Agent.Machine.Phase do
       | kind: kind,
         phase: phase,
         entry: turn_entry(kind, phase, m.entry),
+        failure: turn_failure(phase, m.failure),
         work: %{
           m.work
           | worker_kind: worker_kind,
@@ -54,6 +55,22 @@ defmodule Nest.Agents.Agent.Machine.Phase do
         }
     })
   end
+
+  # A provider failure is turn-scoped, like `focus`: `enter/4` is the one writer
+  # of `phase:`, so it is also the one place a failure stops being current — a
+  # successful response enters `:idle` (or the next `:generating` iteration) and
+  # the failure goes with it, with no separate clear action to forget.
+  #
+  # `:retrying` keeps it because that is the phase it *is*. Everything else drops
+  # it — the wire is phase-gated (`Machine.current_failure/1`), so a banner
+  # cannot outlive the retry window. The attempt *count* is
+  # `work.retry_attempt`, which `enter/4` does not touch, so it survives the
+  # retry dispatch; that is what makes the budget per turn rather than per
+  # attempt, and why `Machine.Retry.resend/1` needs no re-stamp.
+  # `enter_blocked/2` deliberately leaves the failure alone, so a jam keeps the
+  # message it is showing.
+  defp turn_failure(:retrying, failure), do: failure
+  defp turn_failure(_phase, _failure), do: nil
 
   # `entry` is turn-scoped for a compaction, for the same reason `focus` is: a
   # `{:compaction, carried, notice}` entry exists only for the compaction turn it
@@ -246,7 +263,9 @@ defmodule Nest.Agents.Agent.Machine.Phase do
           work
           | iteration: entry_iteration(entry),
             max_iterations: entry_max_iterations(entry),
-            force_finalize: false
+            force_finalize: false,
+            # A turn's provider-retry budget is per turn (issue #237).
+            retry_attempt: 0
         }
     }
   end

@@ -34,6 +34,7 @@ defmodule Nest.Agents.SupervisorSpawnTest do
 
   alias Nest.Agents
   alias Nest.Agents.Agent.BatchPlan
+  alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Config
   alias Nest.Agents.Agent.TmpSpace
   alias Nest.Agents.AgentTestHelpers
@@ -135,13 +136,12 @@ defmodule Nest.Agents.SupervisorSpawnTest do
   end
 
   # Collect `count` `agent:unarchived` broadcasts for `space_id`, in the
-  # order they arrived.
+  # order they arrived. They ride the space's topic (#41) — a restore names an
+  # agent, so only clients that can see the space are told — which is the
+  # `{:agent_unarchived, payload}` frame `LobbyChannel` forwards.
   defp unarchived_names(space_id, count) do
     for _ <- 1..count do
-      assert_receive %Phoenix.Socket.Broadcast{
-                       event: "agent:unarchived",
-                       payload: %{"space_id" => ^space_id, "name" => name}
-                     },
+      assert_receive {:agent_unarchived, %{"space_id" => ^space_id, "name" => name}},
                      1_000
 
       name
@@ -445,7 +445,7 @@ defmodule Nest.Agents.SupervisorSpawnTest do
       _child_a_row = insert_archived_row(space_id, child_a, parent_row.id, 1)
       _child_b_row = insert_archived_row(space_id, child_b, parent_row.id, 1)
 
-      Phoenix.PubSub.subscribe(Nest.PubSub, "lobby")
+      Phoenix.PubSub.subscribe(Nest.PubSub, Broadcasts.space_topic(space_id))
 
       assert :ok = Supervisor.unarchive_agent(space_id, parent)
 
@@ -470,16 +470,13 @@ defmodule Nest.Agents.SupervisorSpawnTest do
           vocation_id: AgentTestHelpers.vocation_id_for_test()
         })
 
-      Phoenix.PubSub.subscribe(Nest.PubSub, "lobby")
+      Phoenix.PubSub.subscribe(Nest.PubSub, Broadcasts.space_topic(space_id))
 
       assert :ok = Supervisor.unarchive_agent(space_id, name)
 
       # Nothing changed, so nothing is broadcast: the restore is
       # synchronous, so a broadcast would already be in the mailbox.
-      refute_received %Phoenix.Socket.Broadcast{
-        event: "agent:unarchived",
-        payload: %{"space_id" => ^space_id, "name" => ^name}
-      }
+      refute_received {:agent_unarchived, %{"space_id" => ^space_id, "name" => ^name}}
 
       assert {:ok, %{archived: false}} = Nest.Persistence.fetch_agent(space_id, name)
     end

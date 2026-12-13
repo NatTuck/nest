@@ -27,6 +27,7 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
   alias Nest.Agents.Agent.Machine.Notices
   alias Nest.Agents.Agent.Machine.Phase
   alias Nest.Agents.Agent.Machine.Response
+  alias Nest.Agents.Agent.Machine.Retry
   alias Nest.Agents.Agent.Machine.Stopping
   alias Nest.Agents.Agent.Machine.WaitRest
   alias Nest.Agents.Agent.Turn.BudgetReminder
@@ -44,7 +45,8 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
     :model_missing,
     :context_overflow,
     :compaction_failed,
-    :compaction_loop_detected
+    :compaction_loop_detected,
+    :llm_failed
   ]
 
   defdelegate enter(m, kind, phase), to: Phase
@@ -137,6 +139,13 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
   # re-send and the loop breaker that bounds the retries.
   def do_step(%{phase: :compaction_failed} = m, :retry_compaction), do: Compaction.retry(m)
 
+  # The operator's Retry on a jammed provider call (issue #237): the same
+  # re-send the backoff timer performs, with a fresh budget. The user is allowed
+  # to insist — only the automatic path is bounded — so the failed-attempt
+  # counter goes back to zero and the next failure is attempt one again.
+  def do_step(%{phase: :llm_failed} = m, :retry_llm),
+    do: Retry.resend(%{m | work: %{m.work | retry_attempt: 0}})
+
   def do_step(%{phase: :compaction_loop_detected} = m, :loop_ack) do
     # The loop breaker must not swallow a message the machine was holding, and
     # must not re-enter the compaction decision it just gave up on. Both
@@ -169,11 +178,25 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
     )
   end
 
+  # --- retrying (issue #237) ---
+
+  # The backoff elapsed: re-send. Phase-gated, so a timer that fires after the
+  # turn moved on — a Stop, or the jam the retries led to — is ignored by the
+  # catch-all rather than resurrecting a request nobody is waiting for. The same
+  # argument `Stopping.stop_timer/1` makes for itself.
+  def do_step(%{phase: :retrying} = m, :retry_timer), do: Retry.resend(m)
+
   # --- blocked-enter / unblocked (before the generic blocked catch-all) ---
 
   def do_step(%Machine{} = m, {:blocked, phase, _reason}) when phase in @blocked do
     Phase.block(m, phase, :blocked, [])
   end
+
+  # Dismiss (issue #237): the operator's other answer to a jam. It gets its own
+  # clause above the generic one because a jammed turn has an *open* tail —
+  # nothing was appended while the call was failing — so the exit must also
+  # close it. `Retry.dismiss/1` runs the same terminal heal a stop does.
+  def do_step(%{phase: :llm_failed} = m, {:unblocked}), do: Retry.dismiss(m)
 
   def do_step(%{phase: p} = m, {:unblocked}) when p in @blocked do
     Phase.rest(m, :chat, :unblocked, [{:drain_inbox}])
@@ -211,6 +234,14 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
 
   def do_step(%Machine{} = m, {:timer_armed, :stop_timer, ref}) do
     {:ok, [], %{m | stop_timer: ref}}
+  end
+
+  # The backoff timer's ref, kept so a Stop can cancel it. Without the cancel a
+  # timer armed for one `:retrying` window could fire inside a later one and
+  # dispatch a second request — so the ref is correctness, not hygiene. Nothing
+  # gates a read on it: the phase is the gate (`:retrying` + `:retry_timer`).
+  def do_step(%{phase: :retrying, failure: %{} = failure} = m, {:timer_armed, :retry_timer, ref}) do
+    {:ok, [], %{m | failure: %{failure | timer: ref}}}
   end
 
   def do_step(%Machine{} = m, {:timer_armed, _token, _ref}), do: {:ignore, :unknown_timer, m}
@@ -295,14 +326,13 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
       else: {:ignore, :stale_result, m}
   end
 
-  # A dedicated stream-error path: persist the partial + error text as the
-  # assistant message, then idle. Distinct from a turn crash (repair).
-  def do_step(%{phase: :generating, kind: :chat} = m, {:llm_error, ref, msg}) do
-    if Machine.valid_ref?(m, ref) do
-      Phase.rest(clear_worker(m), :chat, :llm_error, [{:llm_error, msg}, {:drain_inbox}])
-    else
-      {:ignore, :stale_result, m}
-    end
+  # A provider failure: retry it or jam. Nothing is appended — an attempt's text
+  # is not a response, and the list must stay byte-identical for the re-send to
+  # be the *same* request. `Machine.Retry` owns the decision.
+  def do_step(%{phase: :generating, kind: :chat} = m, {:llm_error, ref, msg, retryable?}) do
+    if Machine.valid_ref?(m, ref),
+      do: Retry.error(clear_worker(m), msg, retryable?),
+      else: {:ignore, :stale_result, m}
   end
 
   def do_step(%{phase: :generating, kind: :chat} = m, {:http_error, ref, reason}) do
@@ -547,6 +577,7 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
     pre_iteration = m.work.iteration
     notice = BudgetReminder.notice_text(m.work.max_iterations - pre_iteration)
     pending_notice = m.work.pending_notice || notice
+
     iteration = pre_iteration + 1
 
     ctx = m.work.ctx

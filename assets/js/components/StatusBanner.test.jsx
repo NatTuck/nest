@@ -247,4 +247,77 @@ describe("StatusBanner", () => {
       screen.getByText(/Compaction is no longer reducing the conversation/i),
     ).toBeInTheDocument();
   });
+
+  it("renders a jammed model call with a working Retry and Dismiss", () => {
+    // Issue #237: the agent is blocked on a provider failure it cannot retry.
+    // These two buttons are the way out, and they must not be the connection
+    // arm's (`onRetry` rejoins the channel, which does nothing for a model
+    // failure).
+    const onRetryTurn = vi.fn();
+    const onDismissTurnError = vi.fn();
+
+    render(
+      <StatusBanner
+        status="llm_failed"
+        lastError={{ message: "Error: HTTP 503: overloaded", attempt: 4 }}
+        retryAttempt={4}
+        retryMax={3}
+        onRetryTurn={onRetryTurn}
+        onDismissTurnError={onDismissTurnError}
+      />,
+    );
+
+    expect(screen.getByText("Model call failed")).toBeInTheDocument();
+    expect(screen.getByText(/Error: HTTP 503: overloaded/)).toBeInTheDocument();
+    // The attempt is legible, and so is the fact that the streamed text was
+    // not kept — otherwise text that appeared and vanished reads as a bug.
+    expect(screen.getByText(/4 of 4 attempts failed/)).toBeInTheDocument();
+    expect(screen.getByText(/streamed text was not kept/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
+    expect(onRetryTurn).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    expect(onDismissTurnError).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the retry window with the attempt count and no buttons", () => {
+    // Between attempts the agent is working: there is nothing to press, and the
+    // composer's Stop is how a user abandons a long cycle.
+    render(
+      <StatusBanner
+        status="retrying"
+        lastError={{ message: "Error: the provider sent nothing", attempt: 1 }}
+        retryAttempt={1}
+        retryMax={3}
+        onRetryTurn={() => {}}
+        onDismissTurnError={() => {}}
+      />,
+    );
+
+    expect(
+      screen.getByText(/Retrying a failed model call — attempt 2 of 4/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Error: the provider sent nothing/),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^retry$/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /dismiss/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says so when the retry counters are missing from the wire", () => {
+    // A contract violation is rendered as one, not as a quietly shorter
+    // sentence: the server always sends both while this status is up.
+    render(
+      <StatusBanner status="llm_failed" lastError={{ message: "boom" }} />,
+    );
+
+    expect(
+      screen.getByText(/Retry state missing from the server/),
+    ).toBeInTheDocument();
+  });
 });

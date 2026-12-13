@@ -399,6 +399,34 @@ export function unarchiveAgent(name, spaceId, onOk, onError) {
 }
 
 /**
+ * Archive an agent: stop it and move it — and everything below it — into the
+ * space's `Archived` group.
+ *
+ * The confirmation is the caller's (`ConfirmArchiveAgentDialog`), because a stop
+ * is not just a hide: the agent's `/tmp/<name>/` scratch directory is removed
+ * with the process, and that part is irreversible. The rows come back with
+ * `unarchiveAgent`; the directory does not.
+ *
+ * Nothing is applied to the store from here: the server broadcasts
+ * `agent:archived` for every agent it archived, and `channels.js` moves the rows.
+ */
+export function archiveAgent(name, spaceId, onOk, onError) {
+  if (!lobbyChannel) {
+    if (onError) onError(new Error("Not connected to lobby"));
+    return;
+  }
+
+  lobbyChannel
+    .push("archive_agent", { name, space_id: spaceId })
+    .receive("ok", (resp) => {
+      if (onOk) onOk(resp);
+    })
+    .receive("error", (err) => {
+      if (onError) onError(err);
+    });
+}
+
+/**
  * Ask the lobby for a unique, readable space-name suggestion.
  */
 export function suggestSpaceName(onOk) {
@@ -413,6 +441,11 @@ export function suggestSpaceName(onOk) {
 
 /**
  * Request a server-side rescan of the model catalog.
+ *
+ * `onOk` receives the server's reply: `{ scan_id, pending, failed }`. The scan
+ * is finished either way — the button must be re-enabled — but `pending` names
+ * the providers that never answered and `failed` the ones whose fetch errored,
+ * and either means the catalog it produced may be missing models.
  */
 export function rescanModels(onOk, onError) {
   if (!lobbyChannel) {
@@ -422,8 +455,8 @@ export function rescanModels(onOk, onError) {
 
   lobbyChannel
     .push("rescan_models", {})
-    .receive("ok", () => {
-      if (onOk) onOk();
+    .receive("ok", (resp) => {
+      if (onOk) onOk(resp);
     })
     .receive("error", (err) => {
       if (onError) onError(err);
@@ -585,6 +618,35 @@ export function spawnAgent(payload, onOk, onError) {
 
   lobbyChannel
     .push("spawn_agent", payload)
+    .receive("ok", (reply) => {
+      if (onOk) onOk(reply);
+    })
+    .receive("error", (err) => {
+      if (onError) onError(err);
+    });
+}
+
+/**
+ * Clone an agent as it was at one of its messages (#238).
+ *
+ * `index` is the message the button was on: the clone shares the parent's
+ * sequence up to and including it, and owns no messages of its own. It is the
+ * same clone whether or not the parent has compacted since, which is the
+ * server's (`Nest.Agents.Agent.ManualFork`), not this function's.
+ *
+ * The reply carries the new agent's name, which the server generated — the
+ * caller navigates to it. Nothing is added to the store from here: the spawn
+ * path broadcasts `agent:created`, and `channels.js` applies it, so a push that
+ * succeeded and a frame that arrived cannot disagree about what exists.
+ */
+export function cloneAgent(name, spaceId, index, onOk, onError) {
+  if (!lobbyChannel) {
+    if (onError) onError(new Error("Not connected to lobby"));
+    return;
+  }
+
+  lobbyChannel
+    .push("clone_agent", { name, space_id: spaceId, index })
     .receive("ok", (reply) => {
       if (onOk) onOk(reply);
     })

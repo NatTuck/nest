@@ -35,15 +35,14 @@ defmodule Nest.Agents.Agent.Machine.GiveUp do
   | --- | --- | --- |
   | `:loop_breaker` | 1 | the loop breaker gives up on compacting and settles the turn |
   | `:blocked` | 1 | an explicit `{:blocked, phase, _}` entry |
-  | `:unblocked` | 1 | the operator unstuck a blocked agent |
+  | `:unblocked` | 2 | the operator unstuck a blocked agent — including dismissing a jammed provider call |
   | `:stopped` | 2 | a stop finished, or its worker was killed |
   | `:workspace_notice` | 3 | a workspace notice landed but could not be delivered into a turn |
   | `:model_notice` | 3 | a model change landed but could not be delivered into a turn |
-  | `:llm_error` | 1 | the stream errored |
+  | `:llm_failed` | 1 | a provider call failed and cannot be retried any further, so the agent jams |
   | `:interrupted_tool` | 1 | a tool worker died with nothing to repair |
   | `:turn_failed` | 1 | the turn crashed |
   | `:cannot_compact` | 1 | nothing fits and no compaction can help, so the agent blocks |
-  | `:empty_assistant` | 1 | the model returned no content |
   | `:no_reminder` | 1 | a final reply that fits, once the gate can no longer remind |
   | `:waiting` | 1 | a wait tool's batch ends the turn once the reply gate has settled |
   | `:compaction_loop` | 1 | consecutive compactions hit the cap |
@@ -75,7 +74,11 @@ defmodule Nest.Agents.Agent.Machine.GiveUp do
       why: "the loop breaker gives up on compacting and settles the turn"
     },
     %{reason: :blocked, sites: 1, why: "an explicit `{:blocked, phase, _}` entry"},
-    %{reason: :unblocked, sites: 1, why: "the operator unstuck a blocked agent"},
+    %{
+      reason: :unblocked,
+      sites: 2,
+      why: "the operator unstuck a blocked agent, including dismissing a jammed call"
+    },
     %{reason: :stopped, sites: 2, why: "a stop finished, or its worker was killed"},
     %{
       reason: :workspace_notice,
@@ -87,7 +90,11 @@ defmodule Nest.Agents.Agent.Machine.GiveUp do
       sites: 3,
       why: "a model change landed but could not be delivered into a turn"
     },
-    %{reason: :llm_error, sites: 1, why: "the stream errored"},
+    %{
+      reason: :llm_failed,
+      sites: 1,
+      why: "a provider call failed and cannot be retried any further, so the agent jams"
+    },
     %{reason: :interrupted_tool, sites: 1, why: "a tool worker died with nothing to repair"},
     %{reason: :turn_failed, sites: 1, why: "the turn crashed"},
     %{
@@ -95,7 +102,6 @@ defmodule Nest.Agents.Agent.Machine.GiveUp do
       sites: 1,
       why: "nothing fits and no compaction can help, so the agent blocks"
     },
-    %{reason: :empty_assistant, sites: 1, why: "the model returned no content"},
     %{
       reason: :no_reminder,
       sites: 1,

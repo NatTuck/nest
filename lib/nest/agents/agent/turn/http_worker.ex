@@ -86,7 +86,7 @@ defmodule Nest.Agents.Agent.Turn.HTTPWorker do
       end,
       on_error: fn error ->
         error_msg = Runner.format_error(error)
-        send(ctx.agent_pid, {:llm_error, error_msg})
+        send(ctx.agent_pid, {:llm_error, error_msg, Runner.retryable?(error)})
       end,
       on_response: fn _response -> :ok end,
       should_stop: fn _acc -> check_should_stop?(ctx) end

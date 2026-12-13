@@ -26,6 +26,8 @@ import {
   requestHistory,
   sendMessage,
   stopMessage,
+  retryTurn,
+  dismissTurnError,
   retryCompaction,
   compactionLoopOk,
   sendCommand,
@@ -42,6 +44,8 @@ import {
   cancelEditSpace,
   unarchiveSpace,
   unarchiveAgent,
+  archiveAgent,
+  cloneAgent,
   clearAgentChannels,
   agentChannels,
 } from "./channels";
@@ -1206,7 +1210,7 @@ describe("channels", () => {
   });
 
   describe("rescanModels", () => {
-    it("pushes rescan_models over the lobby channel", async () => {
+    it("pushes rescan_models over the lobby channel and forwards the reply", async () => {
       const { rescanModels } = await import("./channels");
       setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
       joinLobby();
@@ -1216,10 +1220,25 @@ describe("channels", () => {
         assert.strictEqual(useStore.getState().models.length >= 0, true);
       });
 
+      // The reply is what says whether the scan learned everything: its
+      // `pending` list names the providers that never answered, and the pages
+      // render that. It only reaches them through this callback.
+      setNextPushResult("lobby", "rescan_models", {
+        ok: { scan_id: 9, pending: ["pegasus"] },
+      });
+
+      let reply = null;
       const capturePromise = captureNextPush("lobby", "rescan_models");
-      rescanModels();
+      rescanModels((resp) => {
+        reply = resp;
+      });
+
       const captured = await capturePromise;
       assert.deepStrictEqual(captured, {});
+
+      await vi.waitFor(() => {
+        assert.deepStrictEqual(reply, { scan_id: 9, pending: ["pegasus"] });
+      });
     });
 
     it("invokes onError when not connected to lobby", async () => {
@@ -1538,6 +1557,133 @@ describe("channels", () => {
 
       await vi.waitFor(() => {
         assert.strictEqual(captured.reason, "forbidden");
+      });
+    });
+  });
+
+  describe("archiveAgent", () => {
+    it("is a no-op with an onError when not connected to the lobby", async () => {
+      let captured = null;
+      archiveAgent(
+        "old",
+        1,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.ok(captured);
+        assert.match(captured.message, /not connected/i);
+      });
+    });
+
+    it("forwards the archive_agent payload and ok reply to onOk", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "archive_agent", { ok: {} });
+
+      const pushPromise = captureNextPush("lobby", "archive_agent");
+      let captured = "not-called";
+      archiveAgent("old-specialist", 5, () => {
+        captured = "called";
+      });
+
+      const payload = await pushPromise;
+      assert.deepStrictEqual(payload, { name: "old-specialist", space_id: 5 });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(captured, "called");
+      });
+    });
+
+    it("forwards the archive_agent error payload to onError", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "archive_agent", {
+        error: { reason: "shared_read_only" },
+      });
+
+      let captured = null;
+      archiveAgent(
+        "old-specialist",
+        5,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.strictEqual(captured.reason, "shared_read_only");
+      });
+    });
+  });
+
+  describe("cloneAgent", () => {
+    it("is a no-op with an onError when not connected to the lobby", async () => {
+      let captured = null;
+      cloneAgent(
+        "parent",
+        1,
+        3,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.ok(captured);
+        assert.match(captured.message, /not connected/i);
+      });
+    });
+
+    it("forwards the clone_agent payload and the new name to onOk", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "clone_agent", { ok: { name: "brave-copy" } });
+
+      const pushPromise = captureNextPush("lobby", "clone_agent");
+      let reply = null;
+      cloneAgent("parent", 5, 42, (resp) => {
+        reply = resp;
+      });
+
+      const payload = await pushPromise;
+      // The index is the message the button was on: the server forks there.
+      assert.deepStrictEqual(payload, {
+        name: "parent",
+        space_id: 5,
+        index: 42,
+      });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(reply.name, "brave-copy");
+      });
+    });
+
+    it("forwards the clone_agent error payload to onError", async () => {
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      setNextPushResult("lobby", "clone_agent", {
+        error: { reason: "index_not_found" },
+      });
+
+      let captured = null;
+      cloneAgent(
+        "parent",
+        5,
+        999,
+        () => {},
+        (err) => {
+          captured = err;
+        },
+      );
+
+      await vi.waitFor(() => {
+        assert.strictEqual(captured.reason, "index_not_found");
       });
     });
   });
@@ -3103,6 +3249,48 @@ describe("channels", () => {
         assert.strictEqual(cache?.status, "connected");
       });
     });
+
+    it("keeps a turnError off the connection status and keeps the Stop button up", async () => {
+      // Issue #237: a provider failure is a *turn* problem. `setAgentError`
+      // would flip `status` to "error" — disabling the composer for a
+      // connection that is fine — and clearing `waitingForResponse` would hide
+      // the Stop button during the backoff, which is how a user abandons a long
+      // retry cycle.
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+        status: "idle",
+      });
+
+      joinAgent("agent-1", 1);
+
+      await vi.waitFor(() => {
+        assert.strictEqual(
+          useStore.getState().agentsCache["agent-1"]?.status,
+          "connected",
+        );
+      });
+
+      useStore.getState().setAgentState("agent-1", "streaming");
+      useStore.getState().setWaitingForResponse("agent-1", true);
+
+      simulateServerEvent("agent:1:agent-1", "chat:error", {
+        index: null,
+        content: "Error: HTTP 503: overloaded",
+        turnError: true,
+      });
+
+      await vi.waitFor(() => {
+        const cache = useStore.getState().agentsCache["agent-1"];
+        // The failed attempt's text is dropped (the request is re-sent as it
+        // was) — but the failure itself is *not* stored here: it rides the
+        // status payload, so there is one source for the banner's text.
+        assert.strictEqual(cache?.partial, null);
+        assert.strictEqual(cache?.status, "connected");
+        assert.strictEqual(cache?.error, null);
+        assert.strictEqual(cache?.waitingForResponse, true);
+      });
+    });
   });
 
   describe("agent chat:status events", () => {
@@ -3147,6 +3335,78 @@ describe("channels", () => {
       await vi.waitFor(() => {
         const cache = useStore.getState().agentsCache["agent-1"];
         assert.strictEqual(cache?.agentState, "idle");
+      });
+    });
+
+    it("carries the provider failure and the retry counters, and drops them when they clear", async () => {
+      // The three fields the jammed/retrying banner reads (issue #237). They
+      // ride the status payload, so a client that reloads while the agent is
+      // jammed still renders the failure and its buttons — and `retrying` is
+      // still the same turn, so the Stop button stays.
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+        status: "idle",
+      });
+
+      joinAgent("agent-1", 1);
+
+      await vi.waitFor(() => {
+        assert.strictEqual(
+          useStore.getState().agentsCache["agent-1"]?.status,
+          "connected",
+        );
+      });
+
+      simulateServerEvent("agent:1:agent-1", "chat:status", {
+        status: "retrying",
+        lastError: {
+          message: "boom",
+          source: "Machine.Retry.error/3",
+          attempt: 1,
+        },
+        retryAttempt: 1,
+        retryMax: 3,
+      });
+
+      await vi.waitFor(() => {
+        const cache = useStore.getState().agentsCache["agent-1"];
+        assert.strictEqual(cache?.agentState, "retrying");
+        assert.strictEqual(cache?.lastError?.message, "boom");
+        assert.strictEqual(cache?.retryAttempt, 1);
+        assert.strictEqual(cache?.waitingForResponse, true);
+      });
+
+      simulateServerEvent("agent:1:agent-1", "chat:status", {
+        status: "llm_failed",
+        lastError: {
+          message: "boom",
+          source: "Machine.Retry.error/3",
+          attempt: 4,
+        },
+        retryAttempt: 4,
+        retryMax: 3,
+      });
+
+      await vi.waitFor(() => {
+        const cache = useStore.getState().agentsCache["agent-1"];
+        assert.strictEqual(cache?.agentState, "llm_failed");
+        assert.strictEqual(cache?.retryAttempt, 4);
+        // The turn is over: the banner's own Retry/Dismiss take over.
+        assert.strictEqual(cache?.waitingForResponse, false);
+      });
+
+      simulateServerEvent("agent:1:agent-1", "chat:status", {
+        status: "idle",
+        lastError: null,
+        retryAttempt: null,
+        retryMax: 3,
+      });
+
+      await vi.waitFor(() => {
+        const cache = useStore.getState().agentsCache["agent-1"];
+        assert.strictEqual(cache?.lastError, null);
+        assert.strictEqual(cache?.retryAttempt, null);
       });
     });
 
@@ -4600,6 +4860,83 @@ describe("channels", () => {
 
       assert.doesNotThrow(() => {
         retryCompaction("agent-1");
+      });
+    });
+  });
+
+  describe("retryTurn and dismissTurnError", () => {
+    it("push the jammed call's two frames to the channel", async () => {
+      setNextJoinResult("agent:1:agent-1", {
+        autoInit: {
+          id: "agent-1",
+          model: { name: "gpt-4", provider: "openai" },
+          messageCount: 0,
+          status: "idle",
+        },
+      });
+      joinAgent("agent-1", 1);
+
+      await vi.waitFor(() => {
+        assert.strictEqual(
+          useStore.getState().agentsCache["agent-1"]?.status,
+          "connected",
+        );
+      });
+
+      // Captured, not simulated: this asserts the client asked the server to
+      // re-send (`chat:retry`) and to close the turn (`chat:dismiss-error`),
+      // which is the whole of its job here.
+      const retried = captureNextPush("agent:1:agent-1", "chat:retry");
+      retryTurn("agent-1");
+      assert.deepStrictEqual(await retried, {});
+
+      const dismissed = captureNextPush(
+        "agent:1:agent-1",
+        "chat:dismiss-error",
+      );
+      dismissTurnError("agent-1");
+      assert.deepStrictEqual(await dismissed, {});
+    });
+
+    it("report a push refusal and a missing channel instead of swallowing it", async () => {
+      setNextJoinResult("agent:1:agent-1", {
+        autoInit: {
+          id: "agent-1",
+          model: { name: "gpt-4", provider: "openai" },
+          messageCount: 0,
+          status: "idle",
+        },
+      });
+      joinAgent("agent-1", 1);
+
+      await vi.waitFor(() => {
+        assert.strictEqual(
+          useStore.getState().agentsCache["agent-1"]?.status,
+          "connected",
+        );
+      });
+
+      setNextPushResult("agent:1:agent-1", "chat:retry", {
+        error: { reason: "agent_status_streaming" },
+      });
+
+      let refused = null;
+      retryTurn("agent-1", (err) => {
+        refused = err;
+      });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(refused?.reason, "agent_status_streaming");
+      });
+
+      // A channel that is not there is reported, not thrown.
+      let missing = null;
+      dismissTurnError("missing-agent", (err) => {
+        missing = err;
+      });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(missing?.message, "Not connected to agent");
       });
     });
   });

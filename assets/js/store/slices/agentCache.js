@@ -101,6 +101,13 @@ export function agentCacheSetters(set) {
                 // payload's list, or `null` when the payload omitted it
                 // (which the inbox panel renders as a contract violation).
                 owedReplies: [],
+                // No provider failure has been reported yet (issue #237). The
+                // three are the same fields the status payload always carries;
+                // `retryMax` is the server's budget, so the banner can say
+                // "attempt n of m+1".
+                lastError: null,
+                retryAttempt: null,
+                retryMax: null,
                 lastViewedAt,
               },
         };
@@ -209,6 +216,12 @@ export function agentCacheSetters(set) {
               // it leaves `null`, which the inbox panel renders as an
               // explicit "missing" marker rather than as "nothing owed".
               owedReplies: payload.owedReplies ?? null,
+              // The provider failure the agent is showing (issue #237), from
+              // the `init` payload. Phase-gated server-side, so `null` here
+              // means "no failure is current", never "we don't know".
+              lastError: payload.lastError ?? null,
+              retryAttempt: payload.retryAttempt ?? null,
+              retryMax: payload.retryMax ?? null,
               waitingForResponse: false,
             },
           },
@@ -323,8 +336,12 @@ export function agentCacheSetters(set) {
                   contextLimitSource: null,
                   usage: null,
                   // The channel never delivered a payload, so there is no
-                  // reply debt to report (see `setAgentConnecting`).
+                  // reply debt to report (see `setAgentConnecting`), and no
+                  // provider failure either (issue #237).
                   owedReplies: [],
+                  lastError: null,
+                  retryAttempt: null,
+                  retryMax: null,
                 },
           },
         };
