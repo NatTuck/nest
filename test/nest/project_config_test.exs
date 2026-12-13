@@ -232,6 +232,25 @@ defmodule Nest.ProjectConfigTest do
       assert agents_md_src == agents_md
     end
 
+    test "masks a symlinked workspace's config files at the canonical path", %{dir: dir} do
+      # The protected entries are what stops an `act` agent replacing `.nest`
+      # (and so granting itself host access), so they must be placed over the
+      # *canonical* workspace: masking the link path would leave the real file
+      # writable through the link's target.
+      real = Path.join(dir, "real-ws")
+      File.mkdir_p!(real)
+      write_nest(real, "")
+      link = Path.join(dir, "link-ws")
+      File.ln_s!(real, link)
+
+      assert {:ok, merged} = ProjectConfig.effective_caps(caps(), Mounts.new(link, "/tmp/agent"))
+
+      assert %{"path" => nest} =
+               Enum.find(merged["fs"]["protected"], &String.ends_with?(&1["path"], "/.nest"))
+
+      assert nest == Path.join(real, ".nest")
+    end
+
     test "also merges the shell cap in a read-only mode", %{dir: dir} do
       write_nest(dir, "[shell]\nbackground = 3\n")
       caps = caps([])
