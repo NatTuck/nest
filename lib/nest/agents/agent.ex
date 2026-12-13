@@ -310,6 +310,28 @@ defmodule Nest.Agents.Agent do
   def retry_compaction(pid), do: GenServer.call(pid, :retry_compaction, :infinity)
 
   @doc """
+  Retry a jammed provider call (issue #237): re-send the existing request, with
+  a fresh retry budget.
+
+  Synchronous, like `retry_compaction/1`: the channel's reply lands after the
+  agent has actually re-dispatched, not the moment the message queued. The
+  handler no-ops (with a warning) when the agent is not in `:llm_failed`.
+  """
+  @spec retry_llm(pid()) :: :ok
+  def retry_llm(pid), do: GenServer.call(pid, :retry_llm, :infinity)
+
+  @doc """
+  Dismiss a jammed provider call (issue #237): close the turn and return to
+  `:idle`.
+
+  The other half of the jammed banner's two buttons. Synchronous for the same
+  reason `retry_llm/1` is, and no-ops (with a warning) when the agent is not in
+  `:llm_failed`.
+  """
+  @spec dismiss_llm_error(pid()) :: :ok
+  def dismiss_llm_error(pid), do: GenServer.call(pid, :dismiss_llm_error, :infinity)
+
+  @doc """
   Stage a compaction turn now (the user's `/compact <focus>` command).
 
   Only valid from `:idle`; the handler replies `{:error, {:not_idle, status}}`

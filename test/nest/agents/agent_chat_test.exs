@@ -47,7 +47,12 @@ defmodule Nest.Agents.AgentChatTest do
       assert_received {:chat_message, {:assistant, _}}
     end
 
-    test "handles LLM error gracefully" do
+    test "handles an LLM error gracefully" do
+      # Issue #237: the failure is transient state, not a message. A bare string
+      # is not a retryable shape (`Runner.retryable?/1` fails closed), so the
+      # agent jams at once rather than crashing — the turn ends in `llm_failed`,
+      # which the UI renders as a banner with Retry and Dismiss — and nothing is
+      # appended, so the user's row is the tail and the next message bridges it.
       MockClient.set_error("Connection failed")
 
       {pid, _agent_id} = start_agent()
@@ -56,50 +61,38 @@ defmodule Nest.Agents.AgentChatTest do
         capture_log(fn ->
           :ok = Agent.chat(pid, "Hello", nil, nil, :composed)
 
-          assert_receive {:chat_status, %{status: "idle"}}, 1_000
+          assert_receive {:chat_status, %{status: "llm_failed"} = status}, 1_000
 
           assert_received {:chat_message,
                            {:user,
                             %{
                               index: 1,
+                              api_logs: user_api_logs,
                               parts: [%Part.Text{text: "[From user | mode: act]\nHello"}]
                             }}}
 
-          assert_received {:chat_error, _error}
-        end)
+          # Request logs are not attached to user rows during the live flow; they
+          # are rebuilt on demand when the user expands the API logs widget. (The
+          # failed attempt has no row at all, so there is no second api_logs to
+          # check — that is the issue.)
+          assert user_api_logs == [],
+                 "user messages should not carry request api_logs after finalization"
 
-      assert log =~ "chat:error"
-      assert log =~ "Turn.run/2"
-      assert log =~ "Connection failed"
-    end
-
-    test "user and error assistant messages carry empty api_logs (request logs rebuilt on demand)" do
-      # Request logs are no longer attached to user or tool messages
-      # during the live flow. The assistant message carries response
-      # logs from the external API call. User/tool request logs are
-      # rebuilt on demand when the user expands the API logs widget.
-      MockClient.set_error("Connection failed")
-
-      {pid, _agent_id} = start_agent()
-
-      log =
-        capture_log(fn ->
-          :ok = Agent.chat(pid, "Hello", nil, nil, :composed)
-          assert_receive {:chat_status, %{status: "idle"}}, 1_000
+          # The failure reaches the user twice over: the frame (which the client
+          # routes to the turn banner) and the status payload's `lastError`
+          # (which is what a reload renders).
+          assert_received {:chat_error, %{turnError: true, content: content}}
+          assert content =~ "Connection failed"
+          assert status.lastError.message =~ "Connection failed"
+          assert status.retryAttempt == 1
         end)
 
       # The stubbed error is reported to the server log as well as to the UI.
       assert log =~ "chat:error"
+      assert log =~ "Machine.Retry.error/3"
       assert log =~ "Connection failed"
 
-      assert_receive {:chat_message, {:user, %{api_logs: user_api_logs}}}, 1_000
-      assert_receive {:chat_message, {:assistant, %{api_logs: error_assistant_api_logs}}}, 1_000
-
-      assert user_api_logs == [],
-             "user messages should not carry request api_logs after finalization"
-
-      assert error_assistant_api_logs == [],
-             "error assistant messages carry no api_logs (the response log was never recorded)"
+      assert [{:system, _}, {:user, _}] = Agent.get_messages(pid)
     end
 
     test "accumulates delta content and character positions from the streaming response" do

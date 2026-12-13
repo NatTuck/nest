@@ -184,9 +184,17 @@ defmodule NestWeb.AgentChannel do
   # Handle errors from PubSub (broadcast by Agent)
   @impl true
   def handle_info({:chat_error, error}, socket) do
+    # Every marker on the frame is forwarded, not just the text: the client
+    # routes on them — a compaction failure to its own banner, a provider
+    # failure to the turn's banner with Retry/Dismiss, anything else to the
+    # connection error. Dropping one silently turns a *turn* failure into a
+    # "Connection failed" banner, which is exactly what had happened to
+    # `compactionError` before this: the marker never left this function.
     push(socket, "chat:error", %{
       "index" => error.index,
-      "content" => error.content
+      "content" => error.content,
+      "compactionError" => Map.get(error, :compactionError) == true,
+      "turnError" => Map.get(error, :turnError) == true
     })
 
     {:noreply, socket}
@@ -296,6 +304,13 @@ defmodule NestWeb.AgentChannel do
       "inboxSeq" => agent.inbox_seq,
       # The reply debt (issue #31 §1.8): always present, `[]` when nothing is owed.
       "owedReplies" => agent.owed_replies,
+      # The provider failure the agent is showing, if any (issue #237): the same
+      # phase-gated value the status payload carries, so a client that joins
+      # while the agent is jammed — or between retries — renders the banner and
+      # its Retry/Dismiss buttons without waiting for a frame.
+      "lastError" => agent.last_error,
+      "retryAttempt" => agent.retry_attempt,
+      "retryMax" => agent.retry_max,
       "shellJobs" => ShellJobs.list({agent.space_id, agent.name})
     }
   end
@@ -411,6 +426,22 @@ defmodule NestWeb.AgentChannel do
   @impl true
   def handle_in("chat:retry-compaction", _payload, socket) do
     Agents.retry_compaction(socket.assigns.space_id, socket.assigns.name)
+    |> Replies.reply_control(socket)
+  end
+
+  # The jammed provider call's two answers (issue #237). Retry re-sends the same
+  # request; Dismiss closes the turn and returns to idle. The agent is the
+  # disposition authority for both — it refuses with `agent_status_<status>`
+  # unless it is actually jammed — so neither handler decides anything here.
+  @impl true
+  def handle_in("chat:retry", _payload, socket) do
+    Agents.retry_llm(socket.assigns.space_id, socket.assigns.name)
+    |> Replies.reply_control(socket)
+  end
+
+  @impl true
+  def handle_in("chat:dismiss-error", _payload, socket) do
+    Agents.dismiss_llm_error(socket.assigns.space_id, socket.assigns.name)
     |> Replies.reply_control(socket)
   end
 

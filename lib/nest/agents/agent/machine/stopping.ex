@@ -108,9 +108,18 @@ defmodule Nest.Agents.Agent.Machine.Stopping do
   # to have. Before `{:stop_all_children}`, which clears the map.
   defp coordinator_kills(m), do: Enum.map(Children.reporting_targets(m.children), &{:kill, &1})
 
+  # The stop cancels both timers it could inherit: its own (a second Stop while
+  # one is in flight) and the retry backoff. A retry timer left armed would fire
+  # inside a later `:retrying` window and dispatch a request the agent did not
+  # ask for — see `Transitions`' `{:timer_armed, :retry_timer, _}` clause.
   defp timer_actions(m) do
-    if m.stop_timer, do: [{:cancel_timer, m.stop_timer}], else: []
+    [m.stop_timer, retry_timer(m)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.map(&{:cancel_timer, &1})
   end
+
+  defp retry_timer(%Machine{failure: %{timer: ref}}), do: ref
+  defp retry_timer(_m), do: nil
 
   defp worker_kills(m) do
     if m.work.active_worker, do: [{:kill, m.work.active_worker}], else: []

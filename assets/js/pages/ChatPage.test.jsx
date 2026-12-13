@@ -1557,6 +1557,48 @@ describe("ChatPage error display", () => {
       screen.getByRole("button", { name: /retry compaction/i }),
     ).toBeInTheDocument();
   });
+
+  it("renders a jammed model call with both buttons and leaves the composer enabled", () => {
+    // Issue #237: a jammed provider call is a *turn* failure, not a connection
+    // one. The banner offers the two real answers — Retry re-sends, Dismiss
+    // closes the turn — and the composer stays usable: the agent is not
+    // disconnected, and the server refuses a send with its own sentence.
+    mockAgentsCache = {
+      "test-agent": {
+        status: "connected",
+        agentState: "llm_failed",
+        error: null,
+        lastError: { message: "Error: HTTP 503: overloaded", attempt: 4 },
+        retryAttempt: 4,
+        retryMax: 3,
+        messages: [],
+        model: { name: "qwen3.5-plus" },
+      },
+    };
+
+    renderChat();
+
+    expect(screen.getByText("Model call failed")).toBeInTheDocument();
+    expect(screen.getByText(/HTTP 503: overloaded/)).toBeInTheDocument();
+    expect(screen.getByText(/4 of 4 attempts failed/)).toBeInTheDocument();
+    expect(screen.getByRole("textbox")).not.toBeDisabled();
+
+    // The handler is wired: with no channel open, Retry's refusal surfaces
+    // instead of the click being swallowed.
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /^retry$/i }));
+    });
+    expect(
+      screen.getByText("Failed to retry the model call"),
+    ).toBeInTheDocument();
+
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /dismiss/i }));
+    });
+    expect(
+      screen.getByText("Failed to dismiss the model call failure"),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("ChatPage status label", () => {

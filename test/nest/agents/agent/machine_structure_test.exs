@@ -79,6 +79,7 @@ defmodule MachineStructureTest do
                Enum.sort([
                  :children,
                  :entry,
+                 :failure,
                  :kind,
                  :loop_count,
                  :mid_turn_entry,
@@ -104,6 +105,7 @@ defmodule MachineStructureTest do
                  :pending_notice,
                  :preflight,
                  :preserve,
+                 :retry_attempt,
                  :worker_kind,
                  :worker_ref
                ])

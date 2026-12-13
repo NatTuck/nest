@@ -203,6 +203,8 @@ const AGENT_STATUS_TEXT = {
   compacting: "compacting the conversation",
   compaction_failed: "waiting for a compaction retry",
   compaction_loop_detected: "waiting for a compaction loop to be acknowledged",
+  retrying: "retrying a failed model call",
+  llm_failed: "waiting for a failed model call to be retried or dismissed",
   context_overflow: "out of context",
   needs_repair: "waiting for its messages to be repaired",
   model_missing: "missing a model",

@@ -332,6 +332,44 @@ defmodule Nest.Agents.Agent.Callbacks do
     end
   end
 
+  # The jammed provider call's two answers (issue #237), guarded on the status
+  # exactly as `retry_compaction` is: the channel replies `:ok` either way (the
+  # agent is the disposition authority), and a caller that raced the agent into
+  # a different state gets a warning rather than a silent no-op. Retry resets the
+  # budget in the transition (`:retry_llm`); Dismiss is the generic `:unblocked`
+  # exit with `:llm_failed`'s own clause behind it.
+  def handle_call(:retry_llm, _from, state) do
+    if Machine.status_for(state.live.machine) == :llm_failed do
+      {:ok, state} = Turn.settle(state, :retry_llm)
+      {:reply, :ok, state}
+    else
+      require Logger
+
+      Logger.warning(
+        "retry_llm ignored: agent=#{state.name} " <>
+          "status=#{inspect(Machine.status_for(state.live.machine))} (expected :llm_failed)"
+      )
+
+      {:reply, :ok, state}
+    end
+  end
+
+  def handle_call(:dismiss_llm_error, _from, state) do
+    if Machine.status_for(state.live.machine) == :llm_failed do
+      {:ok, state} = Turn.settle(state, {:unblocked})
+      {:reply, :ok, state}
+    else
+      require Logger
+
+      Logger.warning(
+        "dismiss_llm_error ignored: agent=#{state.name} " <>
+          "status=#{inspect(Machine.status_for(state.live.machine))} (expected :llm_failed)"
+      )
+
+      {:reply, :ok, state}
+    end
+  end
+
   # A manual `/compact [focus]`. The Agent is the single authority on
   # whether a compaction may start: only `:idle` stages one. Every other
   # status (streaming, executing_tools, compacting, blocked) replies with

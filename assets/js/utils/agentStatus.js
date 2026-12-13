@@ -8,10 +8,16 @@
  * server's single authority for the observable status:
  *
  *   - the working statuses: `idle`, `streaming`, `executing_tools`,
- *     `compacting`;
- *   - the five blocked statuses (`needs_repair`, `model_missing`,
- *     `context_overflow`, `compaction_failed`, `compaction_loop_detected`)
- *     that are terminal-ish stalls needing an external action to leave.
+ *     `retrying`, `compacting`;
+ *   - the six blocked statuses (`needs_repair`, `model_missing`,
+ *     `context_overflow`, `compaction_failed`, `compaction_loop_detected`,
+ *     `llm_failed`) that are terminal-ish stalls needing an external action
+ *     to leave.
+ *
+ * `retrying` (issue #237) is working, not stalled: the agent is between
+ * attempts at a model call and will answer if one succeeds, so it pulses.
+ * `llm_failed` is the stall that follows a call it cannot retry any further —
+ * it needs the operator's Retry or Dismiss — so it is static red.
  *
  * Working statuses pulse so a glance distinguishes "doing something" from
  * "sitting still"; blocked statuses are a static red — a stall is a fact to
@@ -42,6 +48,7 @@ const STATUS_DOTS = {
     label: "Executing tools",
   },
   compacting: { className: "bg-blue-500 animate-pulse", label: "Compacting" },
+  retrying: { className: "bg-amber-500 animate-pulse", label: "Retrying" },
   needs_repair: { className: "bg-red-500", label: "Needs repair" },
   model_missing: { className: "bg-red-500", label: "Model missing" },
   context_overflow: { className: "bg-red-500", label: "Context overflow" },
@@ -50,6 +57,7 @@ const STATUS_DOTS = {
     className: "bg-red-500",
     label: "Compaction loop detected",
   },
+  llm_failed: { className: "bg-red-500", label: "Model call failed" },
   // Flat, and outside both the idle grey and the unknown violet: a stopped
   // agent is a fact to read, like a blocked one, but it is not a stall.
   stopped: { className: "bg-slate-500", label: "Stopped" },

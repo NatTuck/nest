@@ -362,6 +362,14 @@ describe("describeSendError", () => {
     expect(describeSendError({ reason: "agent_status_compacting" })).toBe(
       "The agent is compacting the conversation right now — try again when it's idle.",
     );
+    // The two phases a failed model call produces (issue #237): the retry
+    // window, and the jam that needs the operator's Retry or Dismiss.
+    expect(describeSendError({ reason: "agent_status_retrying" })).toBe(
+      "The agent is retrying a failed model call right now — try again when it's idle.",
+    );
+    expect(describeSendError({ reason: "agent_status_llm_failed" })).toBe(
+      "The agent is waiting for a failed model call to be retried or dismissed right now — try again when it's idle.",
+    );
 
     // A status this build does not know is still a refusal: "busy" is true of
     // every one of them, and a missing sentence would show the raw enum.

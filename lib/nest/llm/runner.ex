@@ -299,6 +299,46 @@ defmodule Nest.LLM.Runner do
 
   def format_error(error), do: "Error: #{inspect(error)}"
 
+  @doc """
+  Whether `error` is worth retrying at the **agent** level: a failure that
+  another attempt could plausibly survive.
+
+  This is the classification the retry funnel (`Nest.Agents.Agent.Machine.Retry`)
+  keys on, and it is deliberately *not* the same question Req's retry policy
+  asks. Req retries a request that never got a body; this answers for the
+  failures that reach the agent, which Req has already done everything it could
+  about — a stream that died after it started, a silence watchdog, or a request
+  that failed after Req's own two attempts.
+
+  Fail closed: an unrecognised shape is **not** retryable, so a permanent error
+  shows its message immediately instead of after 21 seconds of backoff. The
+  user can still press Retry — a human who fixed their key deserves the button
+  — but the runtime does not loop on its own.
+  """
+  @spec retryable?(term()) :: boolean()
+  def retryable?({_type, status, _body}) when is_integer(status),
+    do: status in [408, 409, 425, 429] or status >= 500
+
+  # Transport: the request never reached the provider (connection refused,
+  # socket reset, a Finch timeout).
+  def retryable?({_type, :transport, _body}), do: true
+
+  # The provider went silent past one of its two bounds — a slow prefill or a
+  # dead stream. Both are worth another attempt.
+  def retryable?({:stream_idle_timeout, _}), do: true
+
+  # The body ended without a terminator: the connection dropped mid-response.
+  def retryable?({:stream_incomplete, _}), do: true
+
+  # A provider that reports a failure *inside* an otherwise-successful stream
+  # (HTTP 200, then an error frame). Its `type` is the only signal there is.
+  def retryable?(%{"type" => type})
+      when type in ["server_error", "overloaded_error", "rate_limit_error"],
+      do: true
+
+  def retryable?(%{"type" => type}) when is_binary(type), do: false
+  def retryable?(_other), do: false
+
   defp timeout_bound(:first_byte), do: "first-byte"
   defp timeout_bound(:stream_idle), do: "stream idle"
   defp timeout_bound(_other), do: "unspecified"

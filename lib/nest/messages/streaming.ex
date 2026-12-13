@@ -244,9 +244,13 @@ defmodule Nest.Messages.Streaming do
   `Nest.Agents.Agent.Turn.Terminal.partial_message/2`).
 
   Used by the terminal/stop recovery path
-  (`Nest.Agents.Agent.Turn.Terminal.recovery_messages/2`) and the
-  stream-error path (`Terminal.error_assistant_message/2`) so both
-  persist whatever the model had streamed before the turn ended.
+  (`Nest.Agents.Agent.Turn.Terminal.recovery_messages/2`) so a turn that ends
+  mid-stream persists whatever the model had streamed before it ended.
+
+  A *provider failure* deliberately does not use this (issue #237): an attempt
+  that may be retried cannot persist its text without making the re-send a
+  different request, so `Nest.Agents.Agent.Machine.Retry` abandons the
+  accumulator instead and the failure is reported out of band.
   """
   @spec partial_message(AssistantAccumulator.t(), map()) ::
           {:assistant, Assistant.t()}

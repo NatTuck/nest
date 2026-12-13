@@ -25,8 +25,9 @@ defmodule Nest.Tools.Status do
           "state, how many messages its history holds (and so the valid index " <>
           "range for `agents-history`), the index of its last compaction, its " <>
           "model, vocation and depth, and — when it has a live process — the " <>
-          "replies it owes, how many messages are queued in its inbox, and its " <>
-          "context limit. It reads persisted state, so it also works for an agent " <>
+          "replies it owes, how many messages are queued in its inbox, its " <>
+          "context limit, and — when its last model call failed — that failure " <>
+          "and which retry it was on. It reads persisted state, so it also works for an agent " <>
           "with no live process (reported as `not_running`) and never starts one. " <>
           "An archived agent is refused (restore it with `agents-unarchive` first).",
       parameters_schema: %{

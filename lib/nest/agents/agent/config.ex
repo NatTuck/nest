@@ -364,6 +364,28 @@ defmodule Nest.Agents.Agent.Config do
     Application.get_env(:nest, :stop_fallback_ms, 2_000)
   end
 
+  @doc """
+  The backoff schedule for an agent-level retry of a provider call, in
+  milliseconds. The list's length **is** the retry budget: the delay before
+  retry *n* is the *n*th entry, and a failure with no entry left jams the agent.
+
+  Reads `:llm_retry_delays_ms` from the app env, defaulting to 1s / 4s / 16s —
+  three retries. An empty list disables the agent-level retry entirely.
+
+  Tests set `[0, 0, 0]` (`config/test.exs`), so a retry is a mailbox hop rather
+  than 21 seconds of wall clock: that is what makes "three retries, then
+  blocked" testable without a sleep or a timing-dependent assertion.
+
+  This is the **outer** layer. `Nest.LLM.HttpWorker`'s Req policy already
+  retries a request twice before any body arrives; this schedule covers what
+  Req cannot — a stream that died after it started, and a request that failed
+  after Req's own attempts. That is why the budget is three and not more.
+  """
+  @spec configured_llm_retry_delays_ms() :: [non_neg_integer()]
+  def configured_llm_retry_delays_ms do
+    Application.get_env(:nest, :llm_retry_delays_ms, [1_000, 4_000, 16_000])
+  end
+
   # Hard ceiling on how many children a single `agents-batch` call may
   # run at once. The configured `max-concurrency` (and any per-call
   # `max_concurrency` override) is clamped to this so a misconfig or a
