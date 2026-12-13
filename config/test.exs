@@ -32,6 +32,13 @@ config :nest, force_subagent_mock: true
 # immediately and the suite stays fast under the tight host timeout.
 config :nest, stop_fallback_ms: 1
 
+# The agent-level provider retry schedule (issue #237): the delay before each
+# retry, so the list's length is the retry budget. Production defaults to
+# 1s / 4s / 16s. Zero here, so a retry is a mailbox hop rather than 21 seconds
+# of wall clock — a test that pins "three retries, then the agent jams" must not
+# be timing-dependent, and `Process.send_after(_, _, 0)` is not a sleep.
+config :nest, llm_retry_delays_ms: [0, 0, 0]
+
 # Keep unit tests independent of the host's `/dev`: pin HPU detection to
 # none so the sandbox always takes the non-HPU path, while
 # `hardware_test.exs` exercises detection against a `dev_root` fixture.

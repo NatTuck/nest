@@ -357,7 +357,7 @@ defmodule MachineDebtTest do
       {"the loop breaker", &loop_breaker/1},
       {"an operator-unblocked agent", &unblocked/1},
       {"a blocked entry", &blocked_entry/1},
-      {"a stream error", &stream_error/1},
+      {"a model call that cannot be retried", &stream_error/1},
       {"a failed turn", &failed_turn/1},
       {"a killed worker", &killed_worker/1},
       {"an interrupted tool worker", &interrupted_tool/1},
@@ -392,7 +392,7 @@ defmodule MachineDebtTest do
   defp response_sites do
     [
       {"the settle gate with the budget spent", &settle_gate/1},
-      {"an empty assistant reply", &empty_assistant/1}
+      {"an empty assistant reply with the retry budget spent", &empty_assistant/1}
     ]
   end
 
@@ -409,9 +409,13 @@ defmodule MachineDebtTest do
     Machine.step(owed(state_at(:generating), senders), {:blocked, :needs_repair, "gone"})
   end
 
+  # A non-transient failure jams at once, which is the site that gives up. A
+  # *transient* one is deliberately not a resting site: it re-sends instead
+  # (`Machine.Retry`, issue #237), and the jam it eventually reaches is this
+  # same site with the budget spent.
   defp stream_error(senders) do
     m = owed(state_at(:generating), senders)
-    Machine.step(m, {:llm_error, m.work.worker_ref, "boom"})
+    Machine.step(m, {:llm_error, m.work.worker_ref, "boom", false})
   end
 
   defp failed_turn(senders) do
@@ -497,9 +501,15 @@ defmodule MachineDebtTest do
     )
   end
 
+  # An empty reply takes the retry funnel like any other provider failure, so
+  # the give-up is at the *jam*, not at the reply. The budget is spent here so
+  # this step is the one that blocks — which is what makes this a give-up site
+  # at all, and keeps the "an empty reply gives up when it owes a reply"
+  # behaviour under test rather than silently dropped.
   defp empty_assistant(senders) do
     {m, ref} = generating_with_debt(senders)
-    Machine.step(m, {:http_ok, ref, response(text: "")})
+    spent = %{m | work: %{m.work | retry_attempt: 3}}
+    Machine.step(spent, {:http_ok, ref, response(text: "")})
   end
 
   defp owed(m, senders), do: Machine.owe_replies(m, senders)

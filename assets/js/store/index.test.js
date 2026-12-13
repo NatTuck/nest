@@ -186,6 +186,45 @@ describe("store", () => {
   });
 
   describe("setAgentConnected", () => {
+    it("takes the provider failure and the retry counters from the payload", () => {
+      // Issue #237: a client that joins while the agent is jammed (or between
+      // attempts) renders the banner from these three, without waiting for a
+      // status frame. All three are always on the wire, so an omitted one is
+      // `null` — "no failure is current", never a stale value.
+      useStore.getState().setAgentConnecting("agent-1");
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+        lastError: {
+          message: "boom",
+          source: "Machine.Retry.error/3",
+          attempt: 2,
+        },
+        retryAttempt: 2,
+        retryMax: 3,
+      });
+
+      let cache = useStore.getState().agentsCache["agent-1"];
+      expect(cache.lastError).toEqual({
+        message: "boom",
+        source: "Machine.Retry.error/3",
+        attempt: 2,
+      });
+      expect(cache.retryAttempt).toBe(2);
+      expect(cache.retryMax).toBe(3);
+
+      // A later join that carries none of them clears rather than keeps them.
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+      });
+
+      cache = useStore.getState().agentsCache["agent-1"];
+      expect(cache.lastError).toBeNull();
+      expect(cache.retryAttempt).toBeNull();
+      expect(cache.retryMax).toBeNull();
+    });
+
     it("preserves existing messages when they exceed server messages", () => {
       // Setup: Create agent with 3 messages
       useStore.getState().setAgentConnecting("agent-1");

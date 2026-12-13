@@ -109,15 +109,18 @@ defmodule Nest.Agents.Agent.Status do
 
   defp live_lines(:unresponsive), do: unknown_lines("the live process did not answer")
 
-  defp live_lines(%{
-         owed_replies: owed_replies,
-         pending_message_count: pending,
-         context_limit: limit
-       }) do
+  defp live_lines(
+         %{
+           owed_replies: owed_replies,
+           pending_message_count: pending,
+           context_limit: limit
+         } = live
+       ) do
     [
       "  owed replies: #{owed(owed_replies)}",
       "  pending inbox: #{pending} message(s)",
-      "  context limit: #{limit}"
+      "  context limit: #{limit}",
+      "  last error: #{last_error(live)}"
     ]
   end
 
@@ -125,8 +128,18 @@ defmodule Nest.Agents.Agent.Status do
     [
       "  owed replies: unknown (#{why})",
       "  pending inbox: unknown (#{why})",
-      "  context limit: unknown (#{why})"
+      "  context limit: unknown (#{why})",
+      "  last error: unknown (#{why})"
     ]
+  end
+
+  # The provider failure the agent is showing (issue #237), reported rather than
+  # omitted: a peer asking "why did it stop talking" is the reader this field
+  # exists for, and "none" must be distinguishable from "not observable".
+  defp last_error(%{last_error: nil}), do: "none"
+
+  defp last_error(%{last_error: %{message: message}} = live) do
+    "#{message} (failed attempt #{live.retry_attempt} of #{live.retry_max + 1})"
   end
 
   defp owed([]), do: "none"

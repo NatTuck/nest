@@ -66,6 +66,13 @@ function statusExtras(payload) {
   // becomes `null` — which the inbox panel renders as a missing value —
   // rather than silently keeping a debt this payload did not confirm.
   extra.owedReplies = payload.owedReplies ?? null;
+  // The provider failure (issue #237) and the retry counters. Assigned
+  // unconditionally for the same reason as `owedReplies`: the status payload
+  // always carries all three, so a frame that omits one is a contract
+  // violation rather than a reason to keep the old value.
+  extra.lastError = payload.lastError ?? null;
+  extra.retryAttempt = payload.retryAttempt ?? null;
+  extra.retryMax = payload.retryMax ?? null;
 
   return extra;
 }
@@ -368,14 +375,31 @@ export function joinAgent(agentId, spaceId) {
     }
   });
 
+  // Three kinds of failure arrive on this one frame, and they are not the
+  // same thing (issue #237):
+  //
+  //   * `compactionError` — the compactor failed; its banner owns it.
+  //   * `turnError` — a model call failed. The agent is retrying it or jammed
+  //     on it, and the failure text itself rides the status payload
+  //     (`lastError`), so nothing is stored here. The turn is still alive, so
+  //     `waitingForResponse` stays true: clearing it would hide the Stop button
+  //     during the backoff, which is how a user abandons a long retry cycle.
+  //   * anything else — a connection-level failure; `setAgentError` flips the
+  //     connection status and disables the composer, which is only honest for
+  //     an agent that genuinely cannot take a message.
   channel.on("chat:error", (error) => {
     if (error?.compactionError) {
       store.setCompactionError(agentId, error.content);
+      store.setWaitingForResponse(agentId, false);
+    } else if (error?.turnError) {
+      // no store write: `lastError` comes on the status frame that follows
     } else {
       store.setAgentError(agentId, error.content);
+      store.setWaitingForResponse(agentId, false);
     }
+    // The failed attempt's text is not kept (the request is re-sent as it was),
+    // so the client drops its copy for the same stated reason the banner gives.
     store.clearPartial(agentId);
-    store.setWaitingForResponse(agentId, false);
   });
 
   channel.on("chat:message", (message) => {
@@ -397,7 +421,16 @@ export function joinAgent(agentId, spaceId) {
 
     store.setAgentState(agentId, payload.status, statusExtras(payload));
 
-    if (payload.status === "idle") {
+    // `waitingForResponse` drives the composer's Stop button — the way a user
+    // abandons a long retry cycle — so it has to survive a failed attempt. It
+    // is only *raised* here for the two working statuses that follow a failure
+    // (`streaming` is the retry re-dispatch, `retrying` is the backoff between
+    // attempts) and only *lowered* when the turn is over: `idle`, or
+    // `llm_failed`, where the banner's Retry/Dismiss take over. Every other
+    // status is left alone, so a tool batch keeps the button it already had.
+    if (payload.status === "retrying" || payload.status === "streaming") {
+      store.setWaitingForResponse(agentId, true);
+    } else if (payload.status === "idle" || payload.status === "llm_failed") {
       store.setWaitingForResponse(agentId, false);
     }
   });
@@ -568,85 +601,12 @@ export function sendMessage(agentId, content, mode, onError) {
 }
 
 /**
- * Request that the in-flight chat task for the agent halt
- * immediately. A no-op when the channel isn't connected.
- */
-export function stopMessage(agentId, onError) {
-  const channel = agentChannels.get(agentId);
-  if (!channel) {
-    if (onError) onError(new Error("Not connected to agent"));
-    return;
-  }
-
-  channel.push("chat:stop", {}).receive("error", (err) => {
-    if (onError) onError(err);
-  });
-}
-
-/**
- * Re-run the compactor after a `:compaction_failed` Agent status.
- * A no-op when the channel isn't connected.
- */
-export function retryCompaction(agentId, onError) {
-  const channel = agentChannels.get(agentId);
-  if (!channel) {
-    if (onError) onError(new Error("Not connected to agent"));
-    return;
-  }
-
-  channel.push("chat:retry-compaction", {}).receive("error", (err) => {
-    if (onError) onError(err);
-  });
-}
-
-/**
- * Send a slash command (`/compact`, `/compact <focus>`, …) to the agent.
+ * The live channel for an agent, or `undefined`.
  *
- * The text goes to the server **verbatim**: the control plane parses it, owns
- * the command set and answers every refusal (an unknown name, a bare `/`, an
- * agent that is not idle). This function decides nothing, and in particular it
- * never falls back to `sendMessage` — a slash draft is a command whatever its
- * name is, and a chat message would hand the model an instruction it cannot
- * run. Control-plane only: unlike `sendMessage` it appends no user message and
- * does not set `waitingForResponse`; the `compacting` status broadcast and the
- * compaction divider are the feedback.
- *
- * `onOk` fires when the server accepted the command, which is the only moment
- * the caller may clear the draft. A lost reply is reported as
- * `{reason: "command_timeout"}` rather than left looking like a success.
+ * The control-plane pushes live in `./agentControl` and need the same map; a
+ * named accessor keeps it private to this module instead of exporting a mutable
+ * `Map` that any caller could reassign.
  */
-export function sendCommand(agentId, text, { onOk, onError } = {}) {
-  const channel = agentChannels.get(agentId);
-  if (!channel) {
-    if (onError) onError(new Error("Not connected to agent"));
-    return;
-  }
-
-  channel
-    .push("chat:command", { text })
-    .receive("ok", () => {
-      if (onOk) onOk();
-    })
-    .receive("error", (err) => {
-      if (onError) onError(err);
-    })
-    .receive("timeout", () => {
-      if (onError) onError({ reason: "command_timeout" });
-    });
-}
-
-/**
- * Acknowledge a `:compaction_loop_detected` status. A no-op when
- * the channel isn't connected.
- */
-export function compactionLoopOk(agentId, onError) {
-  const channel = agentChannels.get(agentId);
-  if (!channel) {
-    if (onError) onError(new Error("Not connected to agent"));
-    return;
-  }
-
-  channel.push("chat:loop-detected-ok", {}).receive("error", (err) => {
-    if (onError) onError(err);
-  });
+export function agentChannelFor(agentId) {
+  return agentChannels.get(agentId);
 }

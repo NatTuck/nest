@@ -120,17 +120,31 @@ defmodule Nest.TestSupport.MachineTestHelpers do
       worker_ref: ref_for(phase),
       ctx: Keyword.get(opts, :ctx, ctx()),
       preflight: Keyword.get(opts, :preflight),
-      max_iterations: 10
+      max_iterations: 10,
+      # The failure phases always follow a failed attempt, so the fixture's
+      # counter says so too (issue #237).
+      retry_attempt: if(phase in [:retrying, :llm_failed], do: 1, else: 0)
     }
 
     Machine.new(
       [
         phase: phase,
         kind: kind_for(phase),
-        work: work
+        work: work,
+        # The two failure phases are never reached without one (issue #237):
+        # `Machine.Retry.error/3` records the failure before it enters either,
+        # so the fixture gives them one too — a `:retrying` or `:llm_failed`
+        # machine with no failure is a shape production cannot produce.
+        failure: Keyword.get_lazy(opts, :failure, fn -> failure_for(phase) end)
       ] ++ Keyword.take(opts, [:kind, :entry, :loop_count])
     )
   end
+
+  defp failure_for(phase) when phase in [:retrying, :llm_failed] do
+    %{message: "boom", source: "Machine.Retry.error/3", timer: nil}
+  end
+
+  defp failure_for(_phase), do: nil
 
   def worker_kind_for(:generating), do: :http
   def worker_kind_for(:executing_tools), do: :tools
@@ -148,7 +162,9 @@ defmodule Nest.TestSupport.MachineTestHelpers do
   def sample_event(:worker_start_failed), do: {:worker_start_failed, :tools, :max_children}
   def sample_event(:worker_down), do: {:worker_down, self(), :killed}
   def sample_event(:worker_started), do: {:worker_started, make_ref(), self(), :http}
-  def sample_event(:llm_error), do: {:llm_error, make_ref(), "boom"}
+  def sample_event(:llm_error), do: {:llm_error, make_ref(), "boom", false}
+  def sample_event(:retry_timer), do: :retry_timer
+  def sample_event(:retry_llm), do: :retry_llm
   def sample_event(:append_result), do: {:append_result, :stale, nil}
   def sample_event(:preflight_result), do: {:preflight_result, :fits}
   def sample_event(:stop), do: {:stop, self()}

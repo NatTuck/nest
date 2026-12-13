@@ -210,7 +210,10 @@ defmodule Nest.Agents do
       pending_messages: info.pending_messages,
       pending_message_count: info.pending_message_count,
       inbox_seq: info.inbox_seq,
-      owed_replies: info.owed_replies
+      owed_replies: info.owed_replies,
+      last_error: info.last_error,
+      retry_attempt: info.retry_attempt,
+      retry_max: info.retry_max
     }
 
     {:ok, agent}
@@ -572,6 +575,15 @@ defmodule Nest.Agents do
   def retry_compaction(space_id, name) do
     with_agent(space_id, name, &Agent.retry_compaction/1)
   end
+
+  @doc "Retry a jammed provider call (issue #237)."
+  @spec retry_llm(integer(), String.t()) :: :ok | {:error, term()}
+  def retry_llm(space_id, name), do: with_agent(space_id, name, &Agent.retry_llm/1)
+
+  @doc "Dismiss a jammed provider call (issue #237)."
+  @spec dismiss_llm_error(integer(), String.t()) :: :ok | {:error, term()}
+  def dismiss_llm_error(space_id, name),
+    do: with_agent(space_id, name, &Agent.dismiss_llm_error/1)
 
   @doc """
   Stage a compaction now for the named agent (the user's `/compact <focus>`).

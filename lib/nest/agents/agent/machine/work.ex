@@ -64,7 +64,14 @@ defmodule Nest.Agents.Agent.Machine.Work do
             # end from reporting completion to a tree parent. Cleared by the
             # resting funnel (`Phase.rest/4`/`block/4`), the one door out of a
             # turn — never by `enter/4`, which runs inside the turn.
-            awaiting_watch: false
+            awaiting_watch: false,
+            # How many provider attempts have failed this turn (issue #237).
+            # `Phase.init_turn/2` resets it, so a new turn gets a fresh budget.
+            # It lives here rather than beside `failure` because it must survive
+            # a retry *dispatch*: `Phase.enter/4` clears `failure` on the way
+            # into `:generating`, and a counter that went with it would reset
+            # the budget on every retry and retry forever.
+            retry_attempt: 0
 
   @type t :: %__MODULE__{
           ctx: map() | nil,
@@ -81,7 +88,8 @@ defmodule Nest.Agents.Agent.Machine.Work do
           backgrounded: %{reference() => %{pid: pid(), ids: [String.t()]}},
           focus: String.t() | nil,
           preserve: String.t() | nil,
-          awaiting_watch: boolean()
+          awaiting_watch: boolean(),
+          retry_attempt: non_neg_integer()
         }
 
   @doc "Reset the working set."

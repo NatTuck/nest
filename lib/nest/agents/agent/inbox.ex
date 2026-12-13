@@ -152,7 +152,8 @@ defmodule Nest.Agents.Agent.Inbox do
   # start a turn. `Machine.status_for/1` maps `:stopping` to `:streaming`,
   # so a message that arrives during a stop queues here and the stop
   # path's `{:drain_inbox}` delivers it.
-  @busy_statuses [:streaming, :executing_tools, :compacting]
+  # `:retrying` (issue #237) is busy: the turn is live and will answer, so an arrival queues.
+  @busy_statuses [:streaming, :executing_tools, :retrying, :compacting]
 
   # The one busy status whose in-flight work can be moved to the background so
   # the message is delivered *now* (issue #36): a tool batch has no partial
