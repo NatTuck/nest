@@ -125,7 +125,8 @@ defmodule Nest.Agents.Agent.StatusTest do
                "  depth: 0\n" <>
                "  owed replies: none\n" <>
                "  pending inbox: 0 message(s)\n" <>
-               "  context limit: #{info.context_limit}"
+               "  context limit: #{info.context_limit}\n" <>
+               "  last error: none"
 
     # A compaction marker moves the boundary; the report says which index it is
     # at (and the count includes the marker row, as it does at runtime).

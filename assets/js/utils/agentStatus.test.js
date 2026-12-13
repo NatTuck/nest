@@ -15,21 +15,24 @@ const SERVER_STATUSES = [
   "idle",
   "streaming",
   "executing_tools",
+  "retrying",
   "compacting",
   "needs_repair",
   "model_missing",
   "context_overflow",
   "compaction_failed",
   "compaction_loop_detected",
+  "llm_failed",
 ];
 
-/** The five blocked phases, which render a static red dot. */
+/** The six blocked phases, which render a static red dot. */
 const BLOCKED_STATUSES = [
   "needs_repair",
   "model_missing",
   "context_overflow",
   "compaction_failed",
   "compaction_loop_detected",
+  "llm_failed",
 ];
 
 describe("agentStatusDot", () => {

@@ -39,20 +39,34 @@ defmodule Nest.Agents.Agent.Machine do
     * `:quarantine` — an undeclared event tag (drift)
   """
 
+  alias Nest.Agents.Agent.Config
   alias Nest.Agents.Agent.Machine.Children
   alias Nest.Agents.Agent.Machine.Transitions
 
   # The blocked phases are terminal-ish stalls that require an external
   # action (change model, repair, retry, acknowledge) to leave.
+  #
+  # `:llm_failed` is the one an agent puts *itself* in: a provider call it
+  # cannot retry any further — a non-transient error, or a transient one whose
+  # retries are spent. It is blocked rather than idle because there is nothing
+  # the agent can do (the retry is spent; whether to try again is the operator's
+  # decision), and blocked rather than `:retrying` because `:retrying` is still
+  # going to answer. `Machine.Retry` is the only door in, and it is where the
+  # transient/non-transient split is decided.
   @blocked [
     :needs_repair,
     :model_missing,
     :context_overflow,
     :compaction_failed,
-    :compaction_loop_detected
+    :compaction_loop_detected,
+    :llm_failed
   ]
 
-  @phases [:idle, :generating, :executing_tools, :committing, :stopping | @blocked]
+  # `:retrying` is the one *busy* phase with no worker: the agent is between
+  # attempts, waiting out a backoff. It still owes its reply and will still
+  # answer, so it is not blocked (no give-up), and it queues arrivals like any
+  # busy phase (`Inbox.busy_status?/1`).
+  @phases [:idle, :generating, :executing_tools, :retrying, :committing, :stopping | @blocked]
 
   # The declared event vocabulary. A tag not in this list is quarantined
   # by `step/2`; a tag in this list must be classified for every phase by
@@ -72,10 +86,12 @@ defmodule Nest.Agents.Agent.Machine do
     :preflight_result,
     :stop,
     :stop_timer,
+    :retry_timer,
     :timer_armed,
     :commit_done,
     :commit_error,
     :retry_compaction,
+    :retry_llm,
     :compact_request,
     :loop_ack,
     :blocked,
@@ -116,7 +132,7 @@ defmodule Nest.Agents.Agent.Machine do
     :set_cancelled,
     :clear_space_notice,
     :set_streaming,
-    :llm_error,
+    :abandon_stream,
     :fail_turn,
     :finalize,
     :drain_inbox,
@@ -176,7 +192,27 @@ defmodule Nest.Agents.Agent.Machine do
             mid_turn_entry: nil,
             owed_replies: %{},
             children: %Nest.Agents.Agent.Machine.Children{},
-            stop_timer: nil
+            stop_timer: nil,
+            failure: nil
+
+  @typedoc """
+  A provider failure the current phase is showing (issue #237).
+
+  `timer` is the armed backoff timer, if any — kept so a Stop can cancel it.
+  The attempt *count* is not here: it is `work.retry_attempt`, because it has to
+  survive the retry dispatch and `Phase.enter/4` clears this field on the way
+  into `:generating`.
+
+  It lives on the machine rather than in `live` so the transition that decides
+  the failure is also the thing that records it — no action, no second source of
+  truth — and `current_failure/1` gates the read on the phase, so a stale one
+  can never reach the wire.
+  """
+  @type failure :: %{
+          message: String.t(),
+          source: String.t(),
+          timer: reference() | nil
+        }
 
   @type t :: %__MODULE__{
           kind: kind(),
@@ -188,7 +224,8 @@ defmodule Nest.Agents.Agent.Machine do
           mid_turn_entry: term(),
           owed_replies: %{String.t() => non_neg_integer()},
           children: Nest.Agents.Agent.Machine.Children.t(),
-          stop_timer: reference() | nil
+          stop_timer: reference() | nil,
+          failure: failure() | nil
         }
 
   @doc "The declared phase vocabulary."
@@ -219,6 +256,7 @@ defmodule Nest.Agents.Agent.Machine do
   def status_for(%__MODULE__{phase: p}) when p in @blocked, do: p
   def status_for(%__MODULE__{phase: :idle}), do: :idle
   def status_for(%__MODULE__{phase: :executing_tools}), do: :executing_tools
+  def status_for(%__MODULE__{phase: :retrying}), do: :retrying
   def status_for(%__MODULE__{phase: :generating, kind: :chat}), do: :streaming
   def status_for(%__MODULE__{phase: :generating, kind: :compaction}), do: :compacting
   def status_for(%__MODULE__{phase: :committing}), do: :compacting
@@ -229,6 +267,55 @@ defmodule Nest.Agents.Agent.Machine do
   @spec stopping?(t()) :: boolean()
   def stopping?(%__MODULE__{phase: :stopping}), do: true
   def stopping?(%__MODULE__{}), do: false
+
+  @doc """
+  The provider failure the current phase is showing, or `nil`.
+
+  Gated on the phase on purpose: a failure is only *current* while the agent is
+  between attempts (`:retrying`) or jammed on it (`:llm_failed`). `Phase.enter/4`
+  also clears the field on every other entry, so this is belt and braces — a
+  transition that forgot to clear cannot leak a stale error onto the wire.
+  """
+  @spec current_failure(t()) :: failure() | nil
+  def current_failure(%__MODULE__{phase: p} = m) when p in [:retrying, :llm_failed],
+    do: m.failure
+
+  def current_failure(%__MODULE__{}), do: nil
+
+  @doc """
+  The wire form of `current_failure/1`: the same failure without its timer ref.
+
+  A reference is not JSON-encodable — `push/3` and the `init` payload would both
+  raise on it — and no client needs it: the timer is bookkeeping for a Stop's
+  cancel. The attempt count is added from `work` (where it lives), so the wire
+  carries the whole story: what failed, where, and which attempt it was.
+  """
+  @spec current_failure_payload(t()) :: map() | nil
+  def current_failure_payload(m) do
+    case current_failure(m) do
+      nil ->
+        nil
+
+      %{message: message, source: source} ->
+        %{message: message, source: source, attempt: m.work.retry_attempt}
+    end
+  end
+
+  @doc """
+  Which attempt the current failure is (`1` for the first), or `nil` when
+  nothing is failing. The wire shows it as `retryAttempt`.
+  """
+  @spec retry_attempt(t()) :: pos_integer() | nil
+  def retry_attempt(m) do
+    case current_failure(m) do
+      nil -> nil
+      _failure -> m.work.retry_attempt
+    end
+  end
+
+  @doc "The configured retry budget: one retry per schedule entry."
+  @spec retry_max() :: non_neg_integer()
+  def retry_max, do: length(Config.configured_llm_retry_delays_ms())
 
   @doc """
   True when `ref` is the machine's live worker ref and no stop is in flight.
@@ -408,7 +495,7 @@ defmodule Nest.Agents.Agent.Machine do
   end
 
   defp validate_worker!(%{phase: p, work: %{worker_kind: wk}})
-       when p in [:idle, :committing, :stopping] or p in @blocked do
+       when p in [:idle, :retrying, :committing, :stopping] or p in @blocked do
     if is_nil(wk),
       do: :ok,
       else: raise("machine invariant: #{p} must not have a worker_kind, got #{inspect(wk)}")

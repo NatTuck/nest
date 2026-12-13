@@ -150,6 +150,11 @@ defmodule Nest.Agents.Agent.Turn.Executor do
     {state, :continue}
   end
 
+  # A failed attempt's stream is abandoned, not finalized (issue #237): its text
+  # is not a response, so the accumulator is dropped rather than persisted. The
+  # `turnError` frame that follows tells the client the same thing.
+  defp execute({:abandon_stream}, state), do: {clear_live(state), :continue}
+
   defp execute({:ack, pid, term}, state) when is_pid(pid) do
     send(pid, term)
     {state, :continue}
@@ -175,6 +180,14 @@ defmodule Nest.Agents.Agent.Turn.Executor do
   defp execute({:arm_timer, ms, :stop_timer}, state) do
     ref = Process.send_after(self(), :stop_timer, ms)
     {state, {:follow, {:timer_armed, :stop_timer, ref}}}
+  end
+
+  # The retry backoff (issue #237). The ref comes back so the machine can store
+  # it and a Stop can cancel it (`Stopping.timer_actions/1`); unlike the stop
+  # timer, nothing else waits on this one.
+  defp execute({:arm_timer, ms, :retry_timer}, state) do
+    ref = Process.send_after(self(), :retry_timer, ms)
+    {state, {:follow, {:timer_armed, :retry_timer, ref}}}
   end
 
   defp execute({:append, message}, state) do
@@ -287,27 +300,6 @@ defmodule Nest.Agents.Agent.Turn.Executor do
     end
   end
 
-  # A stream error persists the partial + error text as the assistant
-  # message (not a sequence repair), broadcasts `chat:error`, and idles.
-  defp execute({:llm_error, error_msg}, state) do
-    message = Terminal.error_assistant_message(state, error_msg)
-
-    case MessageAppender.handle_single(state, message) do
-      {:ok, stamped, state} ->
-        index = Nest.Agents.Agent.stamped_index(stamped)
-        state = clear_live(state)
-        Broadcasts.error(state.space_id, state.name, index, error_msg, "Turn.run/2")
-        {state, :continue}
-
-      {:stale, state} ->
-        {clear_live(state), :continue}
-
-      {:invalid, reason, state} ->
-        Logger.error("[agent:#{state.name}] dropping an invalid stream-error append: #{reason}")
-        {clear_live(state), :continue}
-    end
-  end
-
   # The child lifecycle actions live in `Turn.ChildActions`; the executor keeps
   # one clause per action so the action vocabulary stays pinned here.
   defp execute({:child_message, name, result}, state),
@@ -409,6 +401,14 @@ defmodule Nest.Agents.Agent.Turn.Executor do
 
   defp execute({:broadcast, {:error, index, msg}, _}, state) do
     Broadcasts.error(state.space_id, state.name, index, msg)
+    {state, :continue}
+  end
+
+  # A provider failure (issue #237). Distinct from `Broadcasts.error/4`: this
+  # frame carries the `turnError` marker, so the client shows it on the turn's
+  # own banner instead of flipping the *connection* status to "error".
+  defp execute({:broadcast, {:turn_error, msg, source}, _}, state) do
+    Broadcasts.turn_error(state.space_id, state.name, msg, source)
     {state, :continue}
   end
 

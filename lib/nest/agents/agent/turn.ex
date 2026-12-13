@@ -291,6 +291,7 @@ defmodule Nest.Agents.Agent.Turn do
   @spec handle(term(), Agent.t()) :: {:noreply, Agent.t()}
   def handle(:iterate, state), do: reply(settle(state, :iterate))
   def handle(:stop_timer, state), do: reply(settle(state, :stop_timer))
+  def handle(:retry_timer, state), do: reply(settle(state, :retry_timer))
 
   # Compatibility `send/2` path for the legacy `{:chat_stopped, _}`: force
   # the stop transition and tear down outstanding query children immediately.
@@ -324,9 +325,9 @@ defmodule Nest.Agents.Agent.Turn do
     reply(settle(state, {:worker_down, pid, reason}) |> notice_lost_batch(pid, reason))
   end
 
-  def handle({:llm_error, error_msg}, state) do
+  def handle({:llm_error, error_msg, retryable?}, state) do
     ref = state.live.machine.work.worker_ref
-    reply(settle(state, {:llm_error, ref, error_msg}))
+    reply(settle(state, {:llm_error, ref, error_msg, retryable?}))
   end
 
   # A batch coordinator that died before its aggregate is a batch that will never

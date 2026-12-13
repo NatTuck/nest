@@ -19,6 +19,7 @@ defmodule Nest.Agents.Agent.Turn.ExecutorTest do
   alias Nest.Agents.Agent.Turn.Executor
   alias Nest.Messages.Assistant
   alias Nest.Messages.Part
+  alias Nest.Messages.Streaming
   alias Nest.Messages.User
   alias Nest.Persistence
   alias Nest.Tokens.ConversationSize
@@ -258,19 +259,38 @@ defmodule Nest.Agents.Agent.Turn.ExecutorTest do
       assert content =~ "boom"
     end
 
-    test "llm_error appends an error assistant" do
-      state = state()
+    test "a failed attempt abandons its stream and broadcasts a turn error" do
+      # Issue #237: a provider failure appends nothing. The attempt's partial is
+      # dropped rather than persisted — an attempt is not a response, and the
+      # request is re-sent as it was — and the failure goes out on the
+      # `turnError` frame, which the client routes to the turn's own banner
+      # instead of the connection-error one.
+      base = state()
+      state = %{base | live: %{base.live | streaming_acc: Streaming.new(1)}}
       Phoenix.PubSub.subscribe(Nest.PubSub, "agent:#{state.space_id}:#{state.name}")
 
-      captured =
+      {abandoned, nil} = run({:abandon_stream}, state)
+      assert abandoned.live.streaming_acc == nil
+      assert abandoned.chat_state.messages == []
+
+      log =
         capture_log(fn ->
-          {state, nil} = run({:llm_error, "gone"}, state)
-          send(self(), {:appended, state})
+          {_state, nil} =
+            run({:broadcast, {:turn_error, "gone", "Machine.Retry.error/3"}, nil}, abandoned)
         end)
 
-      assert captured =~ "gone"
-      assert_receive {:appended, state}
-      assert [{:assistant, %{metadata: %{"error" => true}}}] = state.chat_state.messages
+      assert log =~ "chat:error"
+      assert_receive {:chat_error, %{index: nil, turnError: true, content: content}}
+      assert content == "gone\n[Source: Machine.Retry.error/3]"
+    end
+
+    test "the retry backoff is armed with a ref the machine can keep" do
+      # The ref is what lets a Stop cancel the timer, so a later `:retrying`
+      # window cannot inherit an armed one and dispatch a request nobody asked
+      # for (`Stopping.timer_actions/1`).
+      {_state, follow} = run({:arm_timer, 0, :retry_timer}, state())
+      assert {:timer_armed, :retry_timer, ref} = follow
+      assert is_reference(ref)
     end
 
     test "child_message delivers to the child's reporting target, or to the inbox" do

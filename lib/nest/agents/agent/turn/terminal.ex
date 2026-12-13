@@ -69,32 +69,6 @@ defmodule Nest.Agents.Agent.Turn.Terminal do
 
   defp tag_metadata(other, _metadata), do: other
 
-  @doc """
-  The assistant message for a stream-error terminal: whatever streamed,
-  plus the error text, tagged `error`. A nil accumulator degrades to an
-  error-only message.
-  """
-  @spec error_assistant_message(Agent.t(), String.t()) :: {:assistant, Assistant.t()}
-  def error_assistant_message(state, error_msg) do
-    error_part = %Nest.Messages.Part.Text{text: "\n\n" <> error_msg}
-
-    case state.live.streaming_acc do
-      %Streaming.AssistantAccumulator{} = acc ->
-        {:assistant, partial} = Streaming.partial_message(acc, %{"error" => true})
-        {:assistant, %{partial | parts: partial.parts ++ [error_part]}}
-
-      _ ->
-        {:assistant,
-         %Assistant{
-           index: nil,
-           timestamp: DateTime.utc_now(),
-           parts: [error_part],
-           api_logs: [],
-           metadata: %{"error" => true}
-         }}
-    end
-  end
-
   @doc "The last assistant text in the active conversation, or `\"\"`."
   @spec last_assistant_text(Agent.t()) :: String.t()
   def last_assistant_text(state) do

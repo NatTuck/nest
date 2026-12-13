@@ -43,6 +43,9 @@ export function ChatChrome({
   error,
   compactionError,
   compactionLoop,
+  lastError,
+  retryAttempt,
+  retryMax,
   notification,
   sendError,
   sequenceViolations,
@@ -67,6 +70,8 @@ export function ChatChrome({
   onDismiss,
   onRetryCompaction,
   onCompactionLoopOk,
+  onRetryTurn,
+  onDismissTurnError,
   onReload,
   onClearNotification,
 }) {
@@ -123,6 +128,11 @@ export function ChatChrome({
           onCompactionLoopOk={onCompactionLoopOk}
           compactionError={compactionError}
           compactionLoop={compactionLoop}
+          lastError={lastError}
+          retryAttempt={retryAttempt}
+          retryMax={retryMax}
+          onRetryTurn={onRetryTurn}
+          onDismissTurnError={onDismissTurnError}
         />
 
         {/* Repair banner — only shown when the agent's persisted
