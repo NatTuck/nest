@@ -28,7 +28,7 @@ defmodule Nest.Agents.SpaceGate do
   What the latch is **not** is a mutex. It does not drain: work that was already
   running when it went up is not waited for. The edit cancels that work itself
   (`Nest.Agents.Agent.cancel_tools/2`), which is what lets the latch be momentary
-  on the reader side — one `:ets.member/2` on the hot path — while a tool batch
+  on the reader side — one `held?/1` call on the hot path — while a tool batch
   that is already executing is handled by the cancellation rather than by a
   count.
 
@@ -67,10 +67,19 @@ defmodule Nest.Agents.SpaceGate do
 
   ## Where the state lives
 
-  The claims are in a `:protected` ETS table owned by this process: reads are
-  lock-free from any process, and the hot path (`held?/1`, once per tool use)
-  never calls the server. Writes are rare and go through it, because a write also
-  has to arm the monitor and the timer.
+  The claims are this process's state, and `held?/1` reads them through a
+  `GenServer.call`. It is one call on the hot path (once per tool use) where it
+  used to be one lock-free `:ets.member/2`.
+
+  What makes that safe is where the *waiting* happens: `await/2` blocks in the
+  **caller's** process — it subscribes, then `receive`s — so a waiter is never
+  inside the gate. Its two `held?/1` reads therefore cannot queue behind
+  themselves, and a gate busy answering one waiter is still answering everyone
+  else. Were the wait to run inside the server, the first blocked caller would
+  hold the gate's mailbox and no release could ever be processed.
+
+  Writes (`hold/3`, `release/1`) were already calls: a write also has to arm the
+  monitor and the timer.
 
   The wake-up rides its own PubSub topic rather than `Broadcasts.space_topic/1`,
   which carries the agent and space frames: a `{:space_unlocked, _}` frame there
@@ -89,8 +98,6 @@ defmodule Nest.Agents.SpaceGate do
   use GenServer
 
   require Logger
-
-  @table :nest_space_gate
 
   # How long a claim may outlive its owner's last word. Long enough for a human to
   # read the confirmation dialog and decide; short enough that an abandoned one
@@ -117,19 +124,19 @@ defmodule Nest.Agents.SpaceGate do
   def topic(space_id) when is_integer(space_id), do: "space_gate:#{space_id}"
 
   @doc """
-  Whether `space_id` is held. One ETS read; safe to call on any process.
+  Whether `space_id` is held. One call to the gate; safe to call on any process.
+
+  A gate that cannot be asked (it is restarting, or this is a caller outside a
+  running application) answers "not held", which is the same answer as a latch
+  that is already down: `await/2` and `chat_or_queue/5` both treat that as a pause
+  that is over, and it is what the ETS read this replaces reported when the table
+  was gone.
   """
   @spec held?(integer()) :: boolean()
   def held?(space_id) when is_integer(space_id) do
-    :ets.member(@table, space_id)
-  rescue
-    # The table is the gate process's, so it goes when that process does: a
-    # restart between this call and the read leaves no latch to read, which is
-    # the same answer as "not held" (`await/2` and `chat_or_queue/5` both treat
-    # it as a pause that is over). Catching it here rather than probing with
-    # `:ets.whereis/1` keeps the hot path one call and closes the window between
-    # the probe and the read.
-    ArgumentError -> false
+    GenServer.call(__MODULE__, {:held?, space_id})
+  catch
+    :exit, _reason -> false
   end
 
   @doc """
@@ -170,14 +177,20 @@ defmodule Nest.Agents.SpaceGate do
   @doc """
   Wait until `space_id` is not held, then return `:ok`.
 
-  The unheld path is one ETS read. The held path subscribes **before** its second
-  read — the ordering `Nest.Agents.Agent.WaitForIdle` documents — so a release
-  that lands between the two cannot be missed and no poll is needed. Finding the
-  space still held after the subscribe, it broadcasts `{:space_waiting, space_id}`
-  on that topic, so its arrival at the gate is an event rather than something a
-  caller has to infer from a clock. (A release landing between that read and the
-  wait means the frame is sent for a wait that returns at once: it reports the
-  space still being held at the gate, not that the wait blocked.)
+  The unheld path is one call to the gate. The held path subscribes **before** its
+  second read — the ordering `Nest.Agents.Agent.WaitForIdle` documents — so a
+  release that lands between the two cannot be missed and no poll is needed.
+  Finding the space still held after the subscribe, it broadcasts
+  `{:space_waiting, space_id}` on that topic, so its arrival at the gate is an
+  event rather than something a caller has to infer from a clock. (A release
+  landing between that read and the wait means the frame is sent for a wait that
+  returns at once: it reports the space still being held at the gate, not that the
+  wait blocked.)
+
+  Every read here is a call to the gate, and every one of them happens in the
+  **caller's** process — the wait is a `receive` here, not inside the server — so
+  a blocked waiter holds no part of the gate and its own calls always get
+  answered.
   """
   @spec await(integer(), non_neg_integer()) :: :ok
   def await(space_id, timeout \\ @await_ms)
@@ -195,7 +208,7 @@ defmodule Nest.Agents.SpaceGate do
         # Still held after the subscribe: say so. It is the only observable that
         # a caller *reached* the gate — an event, where "it has not finished" is a
         # reading of the clock. Sent only here, so a tool use in an unedited space
-        # costs one ETS read and nothing.
+        # costs one call and nothing.
         if held?(space_id) do
           Phoenix.PubSub.broadcast(Nest.PubSub, topic, {:space_waiting, space_id})
           wait_until_open(space_id, deadline, timeout)
@@ -245,19 +258,16 @@ defmodule Nest.Agents.SpaceGate do
 
   @impl true
   def init(:ok) do
-    table =
-      :ets.new(@table, [
-        :named_table,
-        :protected,
-        :set,
-        read_concurrency: true,
-        write_concurrency: true
-      ])
-
-    {:ok, %{claims: %{}, table: table}}
+    {:ok, %{claims: %{}}}
   end
 
   @impl true
+  def handle_call({:held?, space_id}, _from, state) do
+    # Reads the state directly rather than calling `held?/1`: a call to this
+    # module from inside this process would queue behind itself and deadlock.
+    {:reply, Map.has_key?(state.claims, space_id), state}
+  end
+
   def handle_call({:hold, space_id, reason, owner, ttl_ms}, _from, state) do
     case Map.fetch(state.claims, space_id) do
       :error ->
@@ -326,7 +336,6 @@ defmodule Nest.Agents.SpaceGate do
     ref = Process.monitor(owner)
     claim = %{owner: owner, ref: ref, timer: timer, token: token, reason: reason, ttl_ms: ttl_ms}
 
-    :ets.insert(@table, {space_id, reason})
     Phoenix.PubSub.broadcast(Nest.PubSub, topic(space_id), {:space_locked, space_id})
 
     %{state | claims: Map.put(state.claims, space_id, claim)}
@@ -362,7 +371,6 @@ defmodule Nest.Agents.SpaceGate do
       {:ok, claim} ->
         Process.demonitor(claim.ref, [:flush])
         Process.cancel_timer(claim.timer)
-        :ets.delete(@table, space_id)
         Phoenix.PubSub.broadcast(Nest.PubSub, topic(space_id), {:space_unlocked, space_id})
 
         %{state | claims: Map.delete(state.claims, space_id)}
