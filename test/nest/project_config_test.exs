@@ -367,15 +367,17 @@ defmodule Nest.ProjectConfigTest do
     # `protected_entries/1` used to read a process-global ETS memo that the
     # application owned, because a lazily-created table died with whichever
     # process read a workspace first. The memo is gone: `FSPath.canonical/1` is
-    # one `lstat` per component, and a cache keyed on a path *string* has no
-    # invalidation point when that string's target changes.
+    # one `lstat` per component, plus one `realpath` fork when a symlink is in
+    # the way, and a cache keyed on a path *string* has no invalidation point
+    # when that string's target changes.
     #
-    # Two things still have to hold, and this is where they are pinned: a
-    # short-lived process can resolve caps at all (the bug the memo's ownership
-    # was working around), and the entries name the *canonical* workspace rather
-    # than the spelling it was given. The symlink is what makes the second
-    # discriminating — a plain directory canonicalises to itself, so the
-    # assertion would pass either way.
+    # The `Task` is a smoke test, not a guard: the ownership crash cannot recur
+    # because there is no table to die with its creator, and a caller-owned cache
+    # reintroduced inside this call would be created *and* read within the task,
+    # so it would pass here too. The claim that does discriminate is the next
+    # one — the entries name the *canonical* workspace rather than the spelling
+    # they were given — and the symlink is what makes it discriminate: a plain
+    # directory canonicalises to itself, so it would pass either way.
     link = Path.join(dir, "link")
     File.ln_s!(dir, link)
 

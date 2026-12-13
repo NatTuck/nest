@@ -459,11 +459,15 @@ defmodule Nest.ProjectConfig do
   # with (see the moduledoc's Gating section).
   defp protected_entries(workspace) do
     # Canonicalised here rather than memoised: `FSPath.canonical/1` is one
-    # `lstat` per component, and this runs per caps resolution. It used to read
-    # a process-global ETS memo keyed on the workspace string, which had no
-    # invalidation point — a workspace re-pointed at a different symlink target
-    # mid-session kept masking `.nest` and `AGENTS.md` at the *old* path, while
-    # `Binds.workspace_bind/2` followed the new one.
+    # `lstat` per component, plus one `realpath` fork when a component is a
+    # symlink — the case the memo was written for. That fork is affordable where
+    # this runs: caps resolve per turn and per tool call, and a per-tool-call
+    # resolution already sits beside a full sandbox spawn
+    # (`Nest.Sandbox.stat/4`). The memo was a process-global ETS row keyed on
+    # the workspace string, with no invalidation point — a workspace re-pointed
+    # at a different symlink target mid-session kept masking `.nest` and
+    # `AGENTS.md` at the *old* path, while `Binds.workspace_bind/2` followed the
+    # new one.
     ws = FSPath.canonical(workspace)
     names = [Nest.ConfigFile.nest_name(), Nest.ConfigFile.agents_md_name()]
     Enum.flat_map(names, &protected_entry(Path.join(ws, &1)))
