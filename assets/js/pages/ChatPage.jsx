@@ -41,6 +41,7 @@ import { useScrollToBottom } from "../hooks/useScrollToBottom";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { useOnDesktop } from "../hooks/useOnDesktop";
 import { useAgentMode } from "../hooks/useAgentMode";
+import { useCloneAgent } from "../hooks/useCloneAgent";
 import { buildChatHistory } from "../utils/chatHistory.js";
 import { describeEditError, getStatusLabel } from "../utils/chatErrors.js";
 import { errorText } from "../utils/errorText";
@@ -520,16 +521,20 @@ export function ChatPage() {
     });
   };
 
+  // Clone the agent as it was at one of its messages (#238). The push, the
+  // navigation to the new agent and the wording of a refusal are the hook's.
+  const handleClone = useCloneAgent({
+    name,
+    spaceId,
+    spaceSlug,
+    setError: setSendError,
+  });
+
   // Show initial loading state while we attempt first join
   if (isUnknown) {
     return <ChatLoading name={name} />;
   }
 
-  // The conversation's view of the page: the transcript, the typing indicator,
-  // the inbox and the composer. A fragment, not a wrapper — the column's
-  // children are the page's layout contract (issue #86): the message area is the
-  // column's one `flex-1` scroll region, and the composer and the tab bar sit
-  // outside it.
   // The conversation's view of the page: the transcript, the typing indicator,
   // the inbox and the composer. Extracted to `ChatPane` so the page keeps the
   // state machine and the pane keeps the layout — the column's children are the
@@ -546,6 +551,7 @@ export function ChatPage() {
       historyError={historyError}
       onLoadHistory={loadHistoryPage}
       onLoadOlder={loadOlderHistory}
+      onClone={handleClone}
       loading={conversationLoading}
       setScrollContainerEl={setScrollContainerEl}
       setMessagesEndEl={setMessagesEndEl}

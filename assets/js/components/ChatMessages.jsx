@@ -21,6 +21,7 @@ export function ChatMessages({
   historyError,
   onLoadHistory,
   onLoadOlder,
+  onClone,
   name,
   loading,
   setScrollContainerEl,
@@ -69,7 +70,7 @@ export function ChatMessages({
         </div>
       ) : (
         <>
-          <MessagesList agentName={name} />
+          <MessagesList agentName={name} onClone={onClone} />
           <StreamingMessage agentName={name} />
         </>
       )}

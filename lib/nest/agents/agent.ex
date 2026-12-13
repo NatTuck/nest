@@ -57,7 +57,7 @@ defmodule Nest.Agents.Agent do
     # `shared` mirrors `agents.shared` so the lobby filter
     # and ownership checks don't need a DB lookup. Children
     # inherit their parent's `shared` value (see
-    # `PreSpawn.build_child_attrs/5`).
+    # `PreSpawn.build_child_attrs/7`).
     shared: false,
     # The space's context-warnings setting, read at init into the machine's `ctx`
     # and never onto the mounts: nothing about it reaches a command.
@@ -110,6 +110,22 @@ defmodule Nest.Agents.Agent do
   # Client API
 
   @doc """
+  How long a caller may wait for a `{:spawn_agent_request, _, opts}` call.
+
+  It bounds the *request*, not the child's answer: the outcome goes to the
+  parent's own inbox and never blocks the caller, so this covers a DB insert, a
+  process start and a registry entry, and it is a backstop rather than an
+  expectation.
+
+  One definition because three callers make that same call — the `agents-spawn`
+  tool worker (`ToolLoop`), the batch coordinator, and a manual clone
+  (`Nest.Agents.clone_agent/3`) — and a bound that drifted between them would
+  make one path time out where another waits.
+  """
+  @spec spawn_request_timeout() :: pos_integer()
+  def spawn_request_timeout, do: 30_000
+
+  @doc """
   Starts an agent process with the given attributes.
 
   Required keys:
@@ -153,7 +169,7 @@ defmodule Nest.Agents.Agent do
   @doc """
   Build a child agent's attrs from a parent state and the clone
   instruction. Pure data shaping — no DB writes, no spawning. Full
-  contract: `Nest.Agents.Agent.PreSpawn.build_child_attrs/5`.
+  contract: `Nest.Agents.Agent.PreSpawn.build_child_attrs/7`.
   """
   @spec build_child_attrs(
           map(),
@@ -161,7 +177,8 @@ defmodule Nest.Agents.Agent do
           String.t(),
           integer(),
           map() | nil,
-          String.t() | nil
+          String.t() | nil,
+          Nest.Agents.Agent.ManualFork.fork() | nil
         ) :: map()
   defdelegate build_child_attrs(
                 parent_state,
@@ -169,7 +186,8 @@ defmodule Nest.Agents.Agent do
                 child_name,
                 parent_id,
                 model_override \\ nil,
-                mode \\ nil
+                mode \\ nil,
+                fork \\ nil
               ),
               to: PreSpawn
 

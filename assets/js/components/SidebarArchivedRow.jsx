@@ -35,7 +35,7 @@ export function ArchivedSpaceRow({ space, location }) {
         <button
           type="button"
           onClick={() => unarchiveSpace(space.id)}
-          className="mr-1 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5"
+          className="mr-1 rounded border border-gray-300 px-2 py-0.5 text-xs text-gray-600 hover:bg-gray-200 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity max-lg:px-3 max-lg:py-3.5"
           aria-label={`Restore ${space.name}`}
           title="Restore space"
         >

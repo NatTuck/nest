@@ -25,7 +25,7 @@ import { MessageBubble } from "./Message";
 
 const EMPTY_MESSAGES = [];
 
-export function MessagesList({ agentName }) {
+export function MessagesList({ agentName, onClone }) {
   const messages = useStore(
     (state) => state.agentsCache[agentName]?.messages ?? EMPTY_MESSAGES,
   );
@@ -35,6 +35,7 @@ export function MessagesList({ agentName }) {
       key={message.index}
       message={message}
       agentName={agentName}
+      onClone={onClone}
     />
   ));
 }

@@ -31,6 +31,7 @@ export function ChatPane({
   historyError,
   onLoadHistory,
   onLoadOlder,
+  onClone,
   loading,
   setScrollContainerEl,
   setMessagesEndEl,
@@ -79,6 +80,7 @@ export function ChatPane({
         historyError={historyError}
         onLoadHistory={onLoadHistory}
         onLoadOlder={onLoadOlder}
+        onClone={onClone}
         name={name}
         loading={loading}
         setScrollContainerEl={setScrollContainerEl}

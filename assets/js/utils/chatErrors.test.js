@@ -3,6 +3,8 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  describeArchiveError,
+  describeCloneError,
   describeCreateError,
   describeEditError,
   describeSendError,
@@ -345,6 +347,75 @@ describe("describeCreateError", () => {
     );
     expect(describeCreateError({})).toBe("Failed to create space.");
     expect(describeCreateError(undefined)).toBe("Failed to create space.");
+  });
+});
+
+describe("describeArchiveError", () => {
+  it("words each refusal the archive action can receive", () => {
+    // The three reasons the confirm dialog can actually get back, each said as
+    // the fact it is: the agent is gone, it is shared (readable, not
+    // disposable), or it is not this user's to touch.
+    const cases = [
+      ["not_found", "This agent no longer exists."],
+      [
+        "shared_read_only",
+        "This agent is shared with you — you can read it, but not archive it.",
+      ],
+      ["forbidden", "You cannot archive this agent."],
+    ];
+
+    for (const [reason, sentence] of cases) {
+      expect(describeArchiveError({ reason })).toBe(sentence);
+    }
+  });
+
+  it("falls back to the server's own message, then to a generic one", () => {
+    // `clone_failed`'s sibling case: a refusal the client has no sentence for
+    // still carries the server's `message`, and a reply with neither still says
+    // what the click was trying to do.
+    expect(
+      describeArchiveError({ reason: "unknown_error", message: "boom" }),
+    ).toBe("boom");
+    expect(describeArchiveError({ reason: "unknown_error" })).toBe(
+      "Failed to archive the agent.",
+    );
+    expect(describeArchiveError(undefined)).toBe(
+      "Failed to archive the agent.",
+    );
+  });
+});
+
+describe("describeCloneError", () => {
+  it("words each refusal the clone action can receive", () => {
+    const cases = [
+      [
+        "index_not_found",
+        "That message is no longer in this agent's history, so there is nothing to clone from.",
+      ],
+      ["not_found", "This agent no longer exists."],
+      [
+        "shared_read_only",
+        "This agent is shared with you — you can read it, but not clone it.",
+      ],
+      ["forbidden", "You cannot clone this agent."],
+    ];
+
+    for (const [reason, sentence] of cases) {
+      expect(describeCloneError({ reason })).toBe(sentence);
+    }
+  });
+
+  it("falls back to the server's own message, then to a generic one", () => {
+    // `clone_failed` is the only reason the server explains in `message`, and
+    // it is the one the user reports; a reply with no message must not render
+    // nothing.
+    expect(
+      describeCloneError({ reason: "clone_failed", message: "boom" }),
+    ).toBe("boom");
+    expect(describeCloneError({ reason: "clone_failed" })).toBe(
+      "Failed to clone the agent.",
+    );
+    expect(describeCloneError(undefined)).toBe("Failed to clone the agent.");
   });
 });
 

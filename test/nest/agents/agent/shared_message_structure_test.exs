@@ -10,7 +10,7 @@ defmodule Nest.Agents.Agent.SharedMessageStructureTest do
     * a detached clone (fork cleared at compaction) owns its own rows.
 
   These tests drive the persistence layer directly
-  (`Agent.build_child_attrs/5` + `Agent.pre_spawn/1` +
+  (`Agent.build_child_attrs/7` + `Agent.pre_spawn/1` +
   `Persistence.load_full_messages/2`) so they don't depend on a live
   GenServer or an LLM.
   """
@@ -156,6 +156,11 @@ defmodule Nest.Agents.Agent.SharedMessageStructureTest do
              "a clone preload must never carry a non-LLM-visible marker"
 
       assert attrs.last_compaction_index == 4
+
+      # The archived prefix's facts ride on the attrs, because the clone inherits
+      # them with the rows: the system row is *in* the archive when the boundary
+      # is above index 0, and `Init` renumbers a clone it cannot see one for.
+      assert attrs.archived_summary.has_system_row
     end
   end
 

@@ -176,6 +176,17 @@ defmodule Nest.Agents.Agent.Broadcasts do
   def agent_archived(space_id, payload), do: lifecycle(space_id, :agent_archived, payload)
 
   @doc """
+  Announce that an agent — and, because restoring walks the archived subtree,
+  every agent restored with it — is back in the space's active list. See
+  `agent_created/2` for the topic and audience: this is a lifecycle frame, so it
+  rides the space topic like `agent_archived/2` and reaches only clients that can
+  see the space.
+  """
+  @spec agent_unarchived(integer(), map()) :: :ok
+  def agent_unarchived(space_id, payload),
+    do: lifecycle(space_id, :agent_unarchived, payload)
+
+  @doc """
   Announce that an agent's model or workspace changed. See
   `agent_created/2` for the topic and audience.
   """

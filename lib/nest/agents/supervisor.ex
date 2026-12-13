@@ -19,6 +19,7 @@ defmodule Nest.Agents.Supervisor do
   alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Config
   alias Nest.Agents.Agent.Init
+  alias Nest.Agents.Agent.ManualFork
   alias Nest.Agents.Agent.Turn.GiveUpDelivery
   alias Nest.Agents.PersistedAgent
   alias Nest.Agents.StartGuard
@@ -212,6 +213,11 @@ defmodule Nest.Agents.Supervisor do
   blank, and a named one is resolved and whitelisted exactly as a fresh spawn's
   is (`Nest.Agents.SpawnVocation.resolve/2`) — refused if it cannot be honoured,
   never dropped.
+
+  `opts[:fork_at]` names a message index: the child is then the parent as it was
+  at that message, and owns no rows of its own
+  (`Nest.Agents.Agent.ManualFork`). Omitted — the `agents-spawn` clone — forks
+  at the parent's tail and owns the rows that answer its trailing tool call.
   """
   @spec start_agent_with_parent(Nest.Agents.Agent.t(), String.t(), map() | nil, keyword()) ::
           {:ok, String.t()} | {:error, term()}
@@ -252,7 +258,8 @@ defmodule Nest.Agents.Supervisor do
   defp build_clone(parent_state, instruction, model_override, opts) do
     with {:ok, vocation_id} <- resolve_clone_vocation(parent_state, Keyword.get(opts, :vocation)),
          {:ok, %PersistedAgent{id: parent_id}} <-
-           Persistence.fetch_agent(parent_state.space_id, parent_state.name) do
+           Persistence.fetch_agent(parent_state.space_id, parent_state.name),
+         {:ok, fork} <- clone_fork(parent_state, Keyword.get(opts, :fork_at)) do
       child_name = generate_unique_name_for_space(parent_state.space_id)
 
       attrs =
@@ -262,7 +269,8 @@ defmodule Nest.Agents.Supervisor do
           child_name,
           parent_id,
           model_override,
-          Keyword.get(opts, :mode)
+          Keyword.get(opts, :mode),
+          fork
         )
         |> put_vocation(vocation_id)
         |> Persistence.build_agent_attrs()
@@ -270,6 +278,15 @@ defmodule Nest.Agents.Supervisor do
       {:ok, child_name, attrs}
     end
   end
+
+  # The clone's sequence boundary. A named index is a fork at that message, and
+  # the index is checked against the parent's own sequence *here*, before a name
+  # is generated or a row is written: a stale page asking to fork past the end of
+  # the conversation gets `:index_not_found` and nothing else happens. No index is
+  # the `agents-spawn` clone, which forks at the parent's tail and owns the rows
+  # answering its trailing tool call (`PreSpawn` builds that one itself).
+  defp clone_fork(_parent_state, nil), do: {:ok, nil}
+  defp clone_fork(parent_state, index), do: ManualFork.fork(parent_state, index)
 
   # A named vocation is the child's, and the inherited *struct* has to go with
   # the id: `Init` composes the child's prompt and tool list from the struct, so
@@ -502,9 +519,10 @@ defmodule Nest.Agents.Supervisor do
   `get_agent/2` when it is next addressed (mirroring
   `Nest.Spaces.unarchive_space/1`).
 
-  Broadcasts `agent:unarchived` on the lobby topic once per restored
-  agent so connected clients can move them out of the per-space
-  "Archived" group.
+  Broadcasts `agent:unarchived` on the space's topic once per restored
+  agent (`Broadcasts.agent_unarchived/2`, the same per-space audience
+  `agent:archived` has) so connected clients can move them out of the
+  per-space "Archived" group — and no other user hears the name.
 
   Restoring an agent that is already active is a no-op (`:ok`).
   Restoring a child whose parent is still archived is refused with
@@ -525,10 +543,17 @@ defmodule Nest.Agents.Supervisor do
     end
   end
 
-  # Tell every connected lobby client that `name` was restored so the
-  # sidebar can move it back into the active tree without a reload.
+  # Tell every lobby client that can see `space_id` that `name` was restored, so
+  # the sidebar can move it out of the per-space "Archived" group without a
+  # reload. Broadcast for each agent in the restored subtree (the restore walks
+  # the whole archived subtree), matching `broadcast_agent_archived/2`.
+  #
+  # The frame rides the per-space topic (#41) like every other lifecycle frame:
+  # a restore names an agent, and only clients that can see the space should
+  # learn its name. It used to go to the shared `"lobby"` topic, which told every
+  # connected user about a space they may not see.
   defp broadcast_agent_unarchived(space_id, name) do
-    NestWeb.Endpoint.broadcast("lobby", "agent:unarchived", %{
+    Broadcasts.agent_unarchived(space_id, %{
       "space_id" => space_id,
       "name" => name
     })
