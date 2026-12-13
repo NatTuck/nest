@@ -22,6 +22,7 @@ import {
 } from "../channels";
 import { ProbeCachePanel } from "../components/ProbeCachePanel";
 import { ProviderEditor } from "../components/ProviderEditor";
+import { ScanPendingNotice } from "../components/ScanPendingNotice";
 import { emptyProvider, makeId } from "../components/providerConstants";
 import { errorText } from "../utils/errorText";
 
@@ -39,6 +40,9 @@ export function ProvidersPage() {
   const [draft, setDraft] = useState(() => assignIds(providers));
   const [saving, setSaving] = useState(false);
   const [isRescanning, setIsRescanning] = useState(false);
+  // The last finished rescan's reply, so the page can say what that scan did
+  // not learn. `null` until one finishes; cleared when a new one starts.
+  const [rescanReply, setRescanReply] = useState(null);
   const [error, setError] = useState(null);
 
   // Re-seed the editable draft whenever the store's provider list
@@ -81,14 +85,18 @@ export function ProvidersPage() {
   // `models_updated` partials — is what ends the spinner. A completed
   // scan has probed every model it did not already have a cached verdict
   // for, so the panel's numbers are stale from that moment on and get
-  // re-fetched here.
+  // re-fetched here. The reply also says which providers never answered
+  // (`pending`), which the notice under the panel reports: the scan is
+  // over either way, but a catalog missing providers is not a whole one.
   const handleRescanModels = () => {
     setIsRescanning(true);
+    setRescanReply(null);
     setError(null);
 
     rescanModels(
-      () => {
+      (reply) => {
         setIsRescanning(false);
+        setRescanReply(reply ?? {});
         requestProbeCacheStats();
       },
       (err) => {
@@ -115,6 +123,8 @@ export function ProvidersPage() {
         isRescanning={isRescanning}
         onRescan={handleRescanModels}
       />
+
+      <ScanPendingNotice reply={rescanReply} className="mb-6" />
 
       {error && (
         <div className="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">

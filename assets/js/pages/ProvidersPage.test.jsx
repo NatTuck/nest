@@ -15,6 +15,8 @@
  *  - Renders the probe-cache panel above the provider list, requests
  *    its stats, and rescans the catalog from it (refreshing the stats
  *    a completed scan has invalidated).
+ *  - Reports a finished scan's `pending` providers, so a catalog the
+ *    scan could not complete is never presented as a whole one.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -471,7 +473,39 @@ describe("ProvidersPage", () => {
     ).toBeTruthy();
   });
 
-  it("rescans the catalog from the panel and refreshes the cache stats", async () => {
+  // The reply's `pending` list is the one thing that distinguishes a whole
+  // catalog from a truncated one, and it is the only reason the client can say
+  // so: a scan that ran out of budget is finished too, so the spinner clears and
+  // the button comes back either way. Each case drives the same finished rescan
+  // and differs only in what the server said and what the page therefore shows.
+  it.each([
+    {
+      name: "every provider answered",
+      reply: { scan_id: 1, pending: [] },
+      notice: null,
+    },
+    {
+      name: "one provider did not answer",
+      reply: { scan_id: 1, pending: ["pegasus"] },
+      notice:
+        "The scan finished, but 1 provider did not answer in time (pegasus)",
+    },
+    {
+      name: "two providers did not answer",
+      reply: { scan_id: 1, pending: ["pegasus", "other-auto"] },
+      notice:
+        "The scan finished, but 2 providers did not answer in time (pegasus, other-auto)",
+    },
+    {
+      name: "the reply did not say",
+      reply: { scan_id: 1 },
+      notice:
+        "The scan finished, but its reply did not say which providers answered",
+    },
+  ])("rescans the catalog from the panel and refreshes the cache stats ($name)", async ({
+    reply,
+    notice,
+  }) => {
     let finishRescan;
     rescanModels.mockImplementation((onOk) => {
       finishRescan = onOk;
@@ -490,7 +524,7 @@ describe("ProvidersPage", () => {
 
     // A completed scan has probed whatever it had no verdict for, so
     // the panel's numbers are stale from that moment on.
-    act(() => finishRescan());
+    act(() => finishRescan(reply));
 
     await waitFor(() =>
       expect(requestProbeCacheStats).toHaveBeenCalledTimes(2),
@@ -498,6 +532,15 @@ describe("ProvidersPage", () => {
     expect(
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeEnabled();
+
+    // What the scan did not learn, if anything: an empty `pending` is the
+    // only reply that renders nothing at all.
+    const status = screen.queryByRole("status");
+    if (notice) {
+      expect(status).toHaveTextContent(notice);
+    } else {
+      expect(status).toBeNull();
+    }
   });
 
   it("surfaces a rescan failure inline", async () => {

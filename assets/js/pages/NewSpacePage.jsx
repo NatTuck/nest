@@ -18,6 +18,7 @@ import { useStore } from "../store";
 import { useDocumentTitle } from "../hooks/useDocumentTitle";
 import { createSpace, rescanModels, suggestSpaceName } from "../channels";
 import { RescanButton } from "../components/RescanButton";
+import { ScanPendingNotice } from "../components/ScanPendingNotice";
 import { describeCreateError } from "../utils/chatErrors.js";
 import {
   findModel,
@@ -71,6 +72,10 @@ export function NewSpacePage() {
   const [sandboxBackend, setSandboxBackend] = useState(DEFAULT_SANDBOX_BACKEND);
   const [isCreating, setIsCreating] = useState(false);
   const [isRescanning, setIsRescanning] = useState(false);
+  // The last finished rescan's reply: `null` until one finishes, cleared when a
+  // new one starts, so the notice below the model picker always describes the
+  // scan the user is looking at.
+  const [rescanReply, setRescanReply] = useState(null);
   const [error, setError] = useState(null);
 
   // Pre-fill the name with the backend-suggested space name from the
@@ -114,13 +119,17 @@ export function NewSpacePage() {
   // The server holds the `rescan_models` push open until the scan is
   // genuinely complete (every auto-provider answered, or its deadline
   // fired) and only then replies. Per-provider `models_updated`
-  // partials are NOT completion and must never clear the spinner.
+  // partials are NOT completion and must never clear the spinner. The
+  // reply's `pending` says which providers never answered: the scan is
+  // over, but the picker's list may be missing their models.
   const handleRescanModels = () => {
     setIsRescanning(true);
+    setRescanReply(null);
     setError(null);
     rescanModels(
-      () => {
+      (reply) => {
         setIsRescanning(false);
+        setRescanReply(reply ?? {});
       },
       (err) => {
         setIsRescanning(false);
@@ -297,6 +306,7 @@ export function NewSpacePage() {
               <option value="gpt-4">gpt-4 (fallback)</option>
             )}
           </select>
+          <ScanPendingNotice reply={rescanReply} className="mt-2" />
         </div>
 
         {/* Thinking level (for models that support reasoning) */}

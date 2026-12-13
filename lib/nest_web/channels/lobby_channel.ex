@@ -95,12 +95,14 @@ defmodule NestWeb.LobbyChannel do
     {:noreply, socket}
   end
 
-  # Terminal event for a scan. Answer every push waiting on that scan.
-  # The catalog itself already went out via `models_updated`, so there
-  # is no separate client push here.
+  # Terminal event for a scan. Answer every push waiting on that scan, carrying
+  # the scan's `pending` list — the providers that never answered — so the
+  # client can say the catalog may be incomplete instead of quietly re-enabling
+  # its button as if the scan had learned everything. The catalog itself already
+  # went out via `models_updated`, so there is no separate client push here.
   @impl true
-  def handle_info({:models_scan_complete, %{scan_id: scan_id}}, socket) do
-    {:noreply, answer_scan_waiters(socket, scan_id)}
+  def handle_info({:models_scan_complete, %{scan_id: scan_id, pending: pending}}, socket) do
+    {:noreply, answer_scan_waiters(socket, scan_id, pending)}
   end
 
   # A space's agent changed status. The frame arrives on the space topic, so
@@ -298,13 +300,17 @@ defmodule NestWeb.LobbyChannel do
     }
   end
 
-  # A rescan's terminal event: answer every push waiting on that scan.
-  defp answer_scan_waiters(socket, scan_id) do
-    pending = Map.get(socket.assigns, :pending_rescan, [])
+  # A rescan's terminal event: answer every push waiting on that scan with what
+  # the scan actually achieved. `pending` names the providers that did not
+  # answer, so an empty list is the only reply that says the catalog is whole.
+  defp answer_scan_waiters(socket, scan_id, pending) do
+    waiting = Map.get(socket.assigns, :pending_rescan, [])
 
-    {matching, rest} = Enum.split_with(pending, fn {id, _ref} -> id == scan_id end)
+    {matching, rest} = Enum.split_with(waiting, fn {id, _ref} -> id == scan_id end)
 
-    Enum.each(matching, fn {_id, ref} -> reply(ref, {:ok, %{"scan_id" => scan_id}}) end)
+    Enum.each(matching, fn {_id, ref} ->
+      reply(ref, {:ok, %{"scan_id" => scan_id, "pending" => pending}})
+    end)
 
     assign(socket, :pending_rescan, rest)
   end

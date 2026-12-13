@@ -38,9 +38,10 @@ defmodule Nest.Models do
   the fan-out for P providers (#71).
 
   Every scan ends with **exactly one** terminal broadcast,
-  `{:models_scan_complete, %{scan_id: id, models: payload}}`:
+  `{:models_scan_complete, %{scan_id: id, models: payload, pending: names}}`:
   emitted when the last pending provider answers, or when the
-  scan's deadline fires with providers still pending. That deadline is
+  scan's deadline fires with providers still pending (`pending` names them;
+  `[]` when every one answered, which the payload cannot show). That deadline is
   `Nest.Models.ScanBudget`'s: the `/models` fetch budget, plus room for
   the probes when the scan probes at all. The scan
   stays alive after the deadline so late answers still produce
@@ -60,7 +61,7 @@ defmodule Nest.Models do
   once per scan, when it completes (payload matches `list/0`'s shape —
   string-keyed JSON-safe map), plus `reload_static/0`'s immediate
   broadcast when no scan is running. Each scan also emits exactly
-  one terminal `{:models_scan_complete, %{scan_id: id, models: payload}}`
+  one terminal `{:models_scan_complete, %{scan_id: id, models: payload, pending: names}}`
   (see "Streaming scans").
 
   The standard sub-then-list flow:
@@ -343,7 +344,7 @@ defmodule Nest.Models do
         # produce `models_updated` (one, when the last of them lands),
         # but no second completion is emitted.
         state = %{state | scan: %{scan | deadline_fired: true, timer: nil}}
-        {:noreply, announce_complete(state, scan.id)}
+        {:noreply, announce_complete(state, scan.id, Enum.sort(MapSet.to_list(scan.pending)))}
     end
   end
 
@@ -535,25 +536,23 @@ defmodule Nest.Models do
 
   # Broadcast the current list and this scan's single terminal
   # completion event. Called when the last provider answers, when a
-  # scan has no providers, or when the deadline fires.
-  defp announce_complete(state, scan_id) do
+  # scan has no providers, or when the deadline fires. `pending` is passed in
+  # (not read off `state`, which `finalize_scan/1` clears) and already sorted.
+  defp announce_complete(state, scan_id, pending) do
     payload = Catalog.build(state)
     broadcast_payload(payload)
 
-    Phoenix.PubSub.broadcast(
-      Nest.PubSub,
-      "models",
-      {:models_scan_complete, %{scan_id: scan_id, models: payload}}
-    )
+    event = {:models_scan_complete, %{scan_id: scan_id, models: payload, pending: pending}}
+    Phoenix.PubSub.broadcast(Nest.PubSub, "models", event)
 
     state
   end
 
   # Every provider has answered (or the scan had no providers): fold
   # the accumulator into the canonical cache, cancel the deadline
-  # timer, and end the scan. Emits the completion event unless the
-  # deadline already did. The deadline message becomes a no-op once
-  # `scan` is nil.
+  # timer, and end the scan. Emits the completion event — with no `pending`,
+  # nothing being outstanding here — unless the deadline already did. The
+  # deadline message becomes a no-op once `scan` is nil.
   defp finalize_scan(%{scan: scan} = state) when scan != nil do
     if is_reference(scan.timer), do: Process.cancel_timer(scan.timer)
 
@@ -572,7 +571,7 @@ defmodule Nest.Models do
       broadcast(state)
       state
     else
-      announce_complete(state, scan.id)
+      announce_complete(state, scan.id, [])
     end
   end
 

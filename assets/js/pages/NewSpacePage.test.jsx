@@ -769,6 +769,11 @@ describe("NewSpacePage", () => {
   // auto-provider has answered (or the scan's deadline fired). A
   // regression here is precisely the bug where a fast first provider
   // re-enabled the button mid-scan and the rescan looked like a no-op.
+  //
+  // The deadline case is completion too, and the reply says which
+  // providers never answered (`pending`). That list must reach the
+  // user: the picker's list is missing those providers' models, and
+  // re-enabling the button silently would present it as whole.
   // ─────────────────────────────────────────────────────────────────
   it("calls rescanModels when the Rescan providers button is clicked", () => {
     renderPage();
@@ -834,14 +839,39 @@ describe("NewSpacePage", () => {
       screen.getByRole("button", { name: "Rescan providers" }),
     ).toBeDisabled();
 
-    // Only the server's completion callback re-enables it.
+    // Only the server's completion callback re-enables it. Every provider
+    // answered here, so the scan has nothing to report.
     act(() => {
-      onOk();
+      onOk({ scan_id: 1, pending: [] });
     });
 
     const reenabled = screen.getByRole("button", { name: "Rescan providers" });
     expect(reenabled).not.toBeDisabled();
     expect(reenabled).toHaveTextContent("Rescan providers");
+    expect(screen.queryByRole("status")).toBeNull();
+
+    // A scan that ran out of budget is finished as well, so the button comes
+    // back — but the picker is missing the silent providers' models, and the
+    // reply says so.
+    fireEvent.click(reenabled);
+    expect(
+      screen.getByRole("button", { name: "Rescan providers" }),
+    ).toBeDisabled();
+
+    act(() => {
+      onOk({ scan_id: 2, pending: ["pegasus", "other-auto"] });
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Rescan providers" }),
+    ).not.toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The scan finished, but 2 providers did not answer in time (pegasus, other-auto)",
+    );
+
+    // A new scan starts clean: the previous scan's outcome is not this one's.
+    fireEvent.click(screen.getByRole("button", { name: "Rescan providers" }));
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("clears the spinner and shows an error when the rescan push fails", () => {

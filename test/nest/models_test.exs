@@ -423,12 +423,60 @@ defmodule Nest.ModelsTest do
 
       assert_receive {:models_updated, _payload}, 1_000
 
-      assert_receive {:models_scan_complete, %{scan_id: ^scan_id, models: models}}, 1_000
+      # `pending: []` is the half of the event that says the catalog is whole:
+      # every auto-provider answered, so nothing is missing from the payload.
+      assert_receive {:models_scan_complete, %{scan_id: ^scan_id, models: models, pending: []}},
+                     1_000
+
       assert is_integer(scan_id)
       assert Enum.any?(models, &(&1["name"] == "MiniMax-M3"))
 
       # Exactly one terminal event per scan.
       refute_receive {:models_scan_complete, %{scan_id: ^scan_id}}, 0
+
+      Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")
+    end
+
+    test "the deadline's completion names the providers that did not answer" do
+      # The deadline path is where the payload cannot speak for itself: it
+      # carries whatever had arrived, which is indistinguishable from a complete
+      # catalog. So the event names the providers still outstanding, and this is
+      # the assertion that it does — otherwise the client clears its spinner and
+      # re-enables the button as if the scan had learned everything.
+      #
+      # Driven through `handle_info/2` with a hand-built scan, the way
+      # `Nest.ModelsRescanTest` drives the rest of the state machine: the live
+      # scan's deadline is a wall-clock timer, and what is under test is the
+      # event, not how long a scan takes. `announce_complete/3` runs in this
+      # process, so the broadcast lands in this process's own mailbox.
+      scan = %{
+        id: 987_654_321,
+        pending: MapSet.new(["stuck-b", "stuck-a"]),
+        auto_models: %{},
+        context_limits: %{},
+        timer: nil,
+        deadline_fired: false
+      }
+
+      state = %{
+        static_config: %{models: %{}, providers: %{}},
+        auto_models: %{},
+        context_limits: %{},
+        scan: scan,
+        last_scan_id: nil
+      }
+
+      Phoenix.PubSub.subscribe(Nest.PubSub, "models")
+
+      assert {:noreply, next} = Models.handle_info(:models_scan_deadline, state)
+
+      # The scan stays alive for late answers; only its completion is spent.
+      assert next.scan.deadline_fired
+
+      # Sorted, so the client's message lists the same order every time.
+      assert_receive {:models_scan_complete,
+                      %{scan_id: 987_654_321, models: [], pending: ["stuck-a", "stuck-b"]}},
+                     1_000
 
       Phoenix.PubSub.unsubscribe(Nest.PubSub, "models")
     end
