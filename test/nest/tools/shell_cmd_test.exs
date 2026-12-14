@@ -7,8 +7,13 @@ defmodule Nest.Tools.ShellCmdTest do
   bound (in milliseconds for `execute/5`, in seconds for the tool), and
   the erlexec pid that keeps one call's `:DOWN` from ending another's.
 
-  Uses real bwrap + `:exec.run/2` (no mocks) — the tool is
-  exercised end-to-end. The stop test pre-seeds the calling
+  Uses real bwrap + `:exec.run/2` — the tool is exercised
+  end-to-end — with **two** exceptions, both of which stub
+  `Nest.Sandbox.run/4`: the `timeout` conversion test, whose subject is
+  an argument mapping a real command could only re-measure the machine
+  for, and the rejection test, which stubs it to prove a bad `timeout`
+  reaches no run at all. Every other test in this file runs a real
+  command. The stop test pre-seeds the calling
   process's mailbox with `{:stop_chat, self()}` so that
   `collect_output/5`'s `receive` matches it on the first
   iteration instead of waiting for the command to complete
@@ -25,6 +30,7 @@ defmodule Nest.Tools.ShellCmdTest do
   @ctx %{space_id: :tools_test, agent_name: "shell-cmd-test"}
 
   import ExUnit.CaptureLog
+  import Mimic
   import Nest.Test.FileMode
   import Nest.Test.TmpCleanup
   import Eventually
@@ -33,6 +39,8 @@ defmodule Nest.Tools.ShellCmdTest do
   alias Nest.Tools
   alias Nest.Tools.ShellCmd
   alias Nest.Tools.ShellCmd.Transcript
+
+  setup :verify_on_exit!
 
   setup do
     # A workspace outside /tmp: the scratch dir is bound at /tmp, so a
@@ -274,6 +282,29 @@ defmodule Nest.Tools.ShellCmdTest do
   # time; `Nest.Tools` validates it and hands milliseconds to `execute/5`.
   # These exercise the tool, not just the module, so the argument's schema
   # and its conversion are covered too.
+  test "the tool converts `timeout` from seconds to milliseconds", %{ws: ws} do
+    tool = Tools.get_function("shell-cmd", Mounts.new(ws, nil))
+    test_pid = self()
+
+    # The claim is the *mapping*, so observe the options the tool built rather
+    # than a command that happened to finish. This file runs real `bwrap`
+    # everywhere else; the one exception is here, where the subject is an
+    # argument and a real command could only re-measure the machine — the
+    # end-to-end test below keeps that coverage, and this one pins the number
+    # it cannot (see `SMELLS.md`'s "a timeout used as a barrier").
+    Mimic.stub(Nest.Sandbox, :run, fn _command, _mounts, _caps, opts ->
+      send(test_pid, {:sandbox_run, opts})
+      {:ok, "hi\n"}
+    end)
+
+    assert {:ok, "hi\n"} =
+             tool.function.(%{"command" => "echo hi", "timeout" => 1}, @ctx)
+
+    # Already in the mailbox: the tool returned, so the call happened.
+    assert_received {:sandbox_run, opts}
+    assert opts[:timeout] == 1_000
+  end
+
   test "the tool leaves a command that finishes before its bound alone, output intact", %{ws: ws} do
     function = Tools.get_function("shell-cmd", Mounts.new(ws, nil))
 
@@ -282,6 +313,11 @@ defmodule Nest.Tools.ShellCmdTest do
     # handed to `ShellCmd` as milliseconds — would kill it at once). `{:ok, _}`
     # is itself the "not truncated" claim: a timeout comes back as `{:error, _}`
     # with exit code 1.
+    #
+    # The conversion itself is pinned deterministically by the test above; this
+    # one is the end-to-end smoke test behind it, and its margin is the command's
+    # own 0.1 s plus ~7 ms of `bwrap` startup against a one-second bound
+    # (measured: 106.8 ms total).
     assert {:ok, output} =
              function.function.(
                %{"command" => "echo one; sleep 0.1; echo two", "timeout" => 1},
@@ -338,6 +374,14 @@ defmodule Nest.Tools.ShellCmdTest do
 
   test "the tool rejects a non-positive or non-integer `timeout` as a tool error", %{ws: ws} do
     function = Tools.get_function("shell-cmd", Mounts.new(ws, nil))
+    test_pid = self()
+
+    # "Rejected before anything runs" is asserted, not assumed: a stub stands in
+    # for the run so a rejection that let the command through would be visible.
+    Mimic.stub(Nest.Sandbox, :run, fn _command, _mounts, _caps, _opts ->
+      send(test_pid, :sandbox_ran)
+      {:ok, ""}
+    end)
 
     # Rejected before anything runs, so the tool error is the whole result.
     # The shape is the one `agents-wait`'s `timeout` rejection uses, so the
@@ -353,6 +397,8 @@ defmodule Nest.Tools.ShellCmdTest do
                "Invalid `timeout` argument: expected a positive integer of seconds, " <>
                  "got: #{inspect(bad)}."
     end
+
+    refute_received :sandbox_ran
   end
 
   test "a long piped command is refused before it runs", %{ws: ws} do

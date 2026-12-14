@@ -515,3 +515,148 @@ accessors take the `GenServer.call/3` bound as an optional second argument
   off one snapshot. One `get_public_info/2` call covers both fields, so each is a
   one-line conversion — they were simply outside the converted batch's
   single-field rows.
+
+## 12. Load-sensitive waits — the classification
+
+A survey of the suite's *waits*. The deliverable is a classification plus the
+fixes that were actually available, because several of these cannot be made
+clock-free and re-litigating them costs more than recording why.
+
+**The inventory.** There are no sleeps: `Process.sleep/1` appears under `test/`
+only in `no_sleep_in_tests.ex` (the credo lint that forbids it) and in
+`eventually`'s own polling loop. `eventually` is used at **28 call sites in 12
+files** (§8's "9 across 4" is stale), counted by walking each test file's parsed
+AST for `eventually` calls — both `eventually(...)` and
+`Eventually.eventually(...)` — rather than by grepping for the text. That method
+matters: a text count is 34, because six of the occurrences are inside
+`sys_get_state_needs_reason_test.exs`'s heredoc fixtures, where they are source
+strings for the lint and not calls. This count has been wrong twice for exactly
+that reason, so: parse the AST, or strip heredocs first, or say you counted text.
+
+Several hundred assertions are still on the 100 ms
+`assert_reply`/`assert_push`/`assert_receive` default — a line-level count says
+~300, and multi-line calls put the real number higher, so it is deliberately not
+quoted as one number. Most of those are stub → reply and answer in microseconds;
+a bound on a microsecond path is not a problem, and widening one is churn. What
+follows is the part that is *not* that.
+
+### 12.1 The `capture_log` fan-out — the one mechanism that actually flaked
+
+`capture_log` installs a custom `:logger` handler
+(`ExUnit.CaptureServer`), and `:logger` calls a custom handler's `log/2`
+**directly in the logging process** — no handler queue, no `sync_mode_qlen`
+(that handler, `:default`, is *removed* while a capture is active). `log/2` then
+does `:ets.tab2list/1` over every **active** capture, `formatter_mod.format/2`,
+and an `IO.write/2` to each matching `StringIO` — a round trip each, in the
+caller. So any handler that logs *before* it replies makes the reply wait on that
+fan-out.
+
+Measured, on a full suite at `max_cases` 16 / 32 / 64: a bare `Logger.warning/1`
+inside a capture costs 26–115 µs once warm (the **first** log in a capture
+costs ~0.5–1.5 ms, which is worth knowing before sizing anything at ~100 µs), and
+the affected replies:
+
+| site | measured | ruling |
+|---|---|---|
+| `AgentChannelConfigGateTest`'s `change_model` reply | **3454 µs** at load 9 (the other seven replies there: 10–255 µs) | **500 ms**, with the timings in the comment. This is the one that flaked. |
+| `AgentChannelChatTest`'s `chat:retry` / `chat:dismiss-error` refusals | **57–463 µs** across the three `max_cases` values | **left at 100 ms.** Same shape (`Agent`'s `:retry_llm`/`:dismiss_llm_error` log before `{:reply, …}`), 200x under the bound. Widening it would be churn; the numbers are in the comment so nobody has to re-measure. |
+
+The cost scales with *active* captures, not with the number of tests, which is
+why the same shape is 3.4 ms in one file and 0.1 ms in another. The audit is
+mechanical: `assert_reply` inside `capture_log` — 9 files contain both today, and
+`AgentChannelConfigGateTest` is the only one observed to flake.
+
+### 12.2 A conversion tested through a clock — fixed
+
+`ShellCmdTest`'s "leaves a command that finishes before its bound alone" proved
+the tool's seconds → milliseconds conversion by running a 0.1 s command against a
+one-second bound (106.8 ms measured, so ~9x). That is a clock measuring the
+machine: a broken conversion is only one of the ways to fail it.
+
+**Fixed** by pinning the mapping where it lives: stub `Nest.Sandbox.run/4`, read
+the options the tool built, and assert `opts[:timeout] == 1_000` (plus that a
+non-integer is refused without reaching `:run`). Mutation-checked — setting
+`seconds * 1000` back to `seconds` fails both this test and the end-to-end one.
+The end-to-end test stays as the smoke test behind it.
+
+### 12.3 Real subprocesses — the bound tightened, not removed
+
+`ShellJobsTest`'s "list returns jobs newest-first" starts eleven real jobs and
+waits for each exit. The wait is already an **event** (`start_job/1` registers
+the caller as each job's waiter), so a bound can only cap what a *stuck* job
+costs — and each job is a real `bwrap` spawn, which is why it cannot be replaced
+by an assertion that does not wait at all.
+
+**Fixed** by sharing one deadline across the eleven waits instead of giving each
+its own 1 s window: worst case 1 s in total rather than 11 x 1 s, at ~57–69x the
+measured total (14.5–14.6 ms across a full suite at load 3.4; 17.6 ms in a
+file-only run). The first draft of this used 500 ms, which was wrong on this
+file's own evidence: eleven events make "one of them is a straggler" more likely
+than one does, and a single `bwrap` exit has been seen to pass 500 ms (the next
+paragraph). A shared deadline must not be tighter than the bound it replaces.
+
+`ShellJobsNoticeTest`'s fences are the same class and were **below the suite's own
+fence bound**: six `assert_receive`s on a real job's exit or notice at 500 ms,
+where §11 rules fences at 1 s. `ShellJobsTest` had six more of exactly that shape
+(`{:shell_job_exit, …}` at 500 ms, while the file's one other job-exit fence and
+its two `{:DOWN}` fences were already at 1 s), so both files are now uniform at
+1 s. The chain measured 9.6 ms end to end at load 7.2 — the `start_job/1` call
+1.6 ms, then the notice 8.0 ms after it — so 500 ms looked generous, until a
+full-suite run at load 3 failed one with the mailbox still empty at 500 ms.
+**Fixed** by taking them to 1 s, the §11 fence bound: ~104x the 9.6 ms measured
+end to end above, and 2x the observed failure. This is the one place in this
+survey where a *measured* bound was simply too tight, and the evidence is a real
+failure rather than a preference.
+
+**What the failure looks like at scale, and what it does not prove.** One
+full-suite run at a 1-minute load average of **7.01** produced **23 failures**,
+every one of them a real-subprocess wait — `{:shell_job_exit, …}` and
+`{:DOWN, …}` receives, plus a `bwrap` command that hit the 3 s per-test ceiling —
+with the suite taking 7.5 s. The same suite passed at a 1-minute average of 2.97
+(4.7 s) and again at 7.03 inside `mix precommit` (4.9 s), and the leaked
+`unshare`/`bash` namespace holders left behind by the failed run cleared
+themselves.
+
+That is a measured boundary in one direction only: it says the damage at that
+moment was confined to the real-subprocess class, and it gives a number to check
+against. It is **not** a threshold, and the average is too coarse to be one — a
+1-minute average cannot distinguish "the load was 7" from "it spiked well above 7
+for a few seconds inside that minute". What can be said honestly is the sentence
+above, plus the shape of the two passes: at a 1-minute average of 7.01 we saw 23
+failures of this class in one run, and none in a later run at a *similar* average
+(7.03) or in one at 2.97 — so the reported average alone does not decide it.
+
+### 12.4 Liveness ceilings on a real stop — cannot be removed
+
+`AgentTestLifecycle`'s `@stop_ms 150` is **already event-driven**: `stop_pid/2`
+sends `:shutdown`, monitors, and waits for one `:DOWN` frame. It is not a grace
+period and there is no sleep. The ceiling cannot be removed, for three reasons
+that are worth recording rather than rediscovering:
+
+* "the process has not died" is not an event — there is nothing to wait for
+  except the absence of one, so the choice is a finite ceiling or a hang;
+* the stop includes blocking filesystem work (`terminate/2` → `cleanup_tmp/2` →
+  `File.rm_rf/1`), so a ceiling tight enough to mean "the agent was busy" would
+  fail idle agents on a busy machine;
+* two pins have to *reach* the bound to prove the detector can fire, so the
+  suite pays 2x it.
+
+The sizing is already measured and in the comment (p50 596 µs, p99 20.9 ms, max
+39.3 ms across a real suite run on the slow host; ~3.8x). Same for
+`@cleanup_ms 2000`: a monitor plus a single `:DOWN` receive, so a healthy agent
+pays microseconds and only a real leak reaches it.
+
+### 12.5 What is deliberately not fixed
+
+* The several hundred default-100 ms assertions that are stub → reply.
+  Microsecond paths.
+* The 28 `eventually` call sites across 12 files — §8's ruling stands, and its
+  "9 across 4" is the stale count this section replaces. The residue is not one
+  kind of wait: agent-status and inbox polls, persisted-message polls, marker
+  files (`shell_cmd_test.exs`), a `/proc` read (`namespace_holder_test.exs`), a
+  `ShellJobs.output/2` read (`shell_jobs_foreground_test.exs`), registry and
+  `:DOWN`-cleanup polls, and a timeline file. None of them has a frame to wait
+  on, which is the test for whether `eventually` is the right tool.
+* `AgentChannelChatTest`'s `chat:sync` / `chat:status` / `chat:message` replies:
+  one `GenServer.call` to an idle agent, 117 µs measured under 32 CPU burners
+  (§11), so the default is right.

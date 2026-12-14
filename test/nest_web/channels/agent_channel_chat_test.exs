@@ -322,6 +322,14 @@ defmodule NestWeb.AgentChannelChatTest do
 
       log =
         capture_log(fn ->
+          # The default 100 ms is right here, and the number is why: both of
+          # these replies are a synchronous `GenServer.call` into the agent,
+          # whose refusal arm logs *before* it answers — the same shape that
+          # needed a wider bound in `AgentChannelConfigGateTest`. Measured in a
+          # full suite at `max_cases` 16, 32 and 64: 57–463 us, because the
+          # capture handler fans out over the captures that are *active*, which
+          # is a handful at any moment, not over every test. That is 200x under
+          # the bound; widening it would be churn, so it stays.
           ref = push(socket, "chat:retry", %{})
           assert_reply ref, :ok, %{}
 
@@ -422,7 +430,17 @@ defmodule NestWeb.AgentChannelChatTest do
       # at all. Nothing is captured here: a capture could only hide prints.
       ref = push(socket, "chat:retry-compaction", %{})
 
-      assert_reply ref, :ok, %{}
+      # 500 ms, and the honest account of why: **not** the measurement. The
+      # retry measured 759 us here, 130x under the 100 ms default, so the number
+      # does not require this. Two other things do. It is the same
+      # `Agents.retry_compaction/1` call the `/compact` test below asserts at
+      # 500 ms — the reply is synchronous after the agent re-renders and
+      # re-sends the committed compaction request — so one call does not want
+      # two bounds. And the tail this survey exists for is real: the staging
+      # work grows with the transcript, which in this test is tiny and in
+      # production is not. If either is judged insufficient, 100 ms is the
+      # measured answer and the site is one edit away.
+      assert_reply ref, :ok, %{}, 500
 
       assert_receive {:chat_status, %{status: "compacting"}}, 1_000
 

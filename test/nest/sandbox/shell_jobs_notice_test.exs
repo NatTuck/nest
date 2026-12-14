@@ -5,6 +5,15 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
 
   Split from `Nest.Sandbox.ShellJobsTest` for the file cap, and because the
   delivery rule is one subject: who gets told, and who must not be.
+
+  Every fence here is `1_000`, the suite's fence bound (`SMELLS.md`; the sizing
+  and the ruling are in `notes/sketchy-slow-tests.md` §11). It matters most in
+  this file: each fence waits on a **real** `bwrap` job to start, run and exit
+  through the shared job manager, and the whole chain measured 8.0 ms — so 1 s
+  is ~125x the typical cost, which is what a real subprocess under a loaded
+  suite needs. A 500 ms bound was not enough: this file failed a full-suite run
+  at load 3 with the notice still absent at 500 ms, which is the tail the fence
+  bound exists to cover.
   """
 
   use ExUnit.Case, async: true
@@ -41,7 +50,7 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
     test "a job that exits with no waiter delivers exactly one notice", %{key: key, tmp: tmp} do
       id = start_owned_job!(tmp, key, "echo done\n")
 
-      assert_receive {:"$gen_cast", {:shell_job_exited, ^id, 0, "done\n"}}, 500
+      assert_receive {:"$gen_cast", {:shell_job_exited, ^id, 0, "done\n"}}, 1_000
 
       # A call to the manager: `finish_job/3` has returned, so everything it was
       # going to send is in the mailbox. One notice, not two.
@@ -63,7 +72,7 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
       # the one it did not mean to lose); the waiter is what suppresses it here.
       assert {:ok, _key} = ShellJobs.kill_space(elem(key, 0), id)
 
-      assert_receive {:shell_job_exit, ^id, _code}, 500
+      assert_receive {:shell_job_exit, ^id, _code}, 1_000
       assert [%{id: ^id, status: :exited}] = ShellJobs.list(key)
       refute_received {:"$gen_cast", {:shell_job_exited, _, _, _}}
     end
@@ -73,7 +82,7 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
 
       assert {:ok, _key} = ShellJobs.kill_space(elem(key, 0), id)
 
-      assert_receive {:"$gen_cast", {:shell_job_exited, ^id, code, ""}}, 500
+      assert_receive {:"$gen_cast", {:shell_job_exited, ^id, code, ""}}, 1_000
       assert is_integer(code)
     end
 
@@ -114,7 +123,7 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
       # produced *two* reports of one exit: the inline tool result and a notice.
       id = start_owned_job!(tmp, key, "exit 0\n", waiter: self())
 
-      assert_receive {:shell_job_exit, ^id, 0}, 500
+      assert_receive {:shell_job_exit, ^id, 0}, 1_000
       assert [%{id: ^id, status: :exited}] = ShellJobs.list(key)
       refute_received {:"$gen_cast", {:shell_job_exited, _, _, _}}
     end
@@ -127,7 +136,7 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
       assert :running = ShellJobs.unsubscribe(key, id, self())
 
       assert {:ok, _key} = ShellJobs.kill_space(elem(key, 0), id)
-      assert_receive {:"$gen_cast", {:shell_job_exited, ^id, code, _output}}, 500
+      assert_receive {:"$gen_cast", {:shell_job_exited, ^id, code, _output}}, 1_000
 
       assert {:exited, ^code} = ShellJobs.unsubscribe(key, id, self())
     end
@@ -145,7 +154,7 @@ defmodule Nest.Sandbox.ShellJobsNoticeTest do
 
       # The exit frame is `finish_job/3`'s last act — after the notice would have
       # been sent — so it is the barrier for the absence below, not a clock.
-      assert_receive {:shell_jobs, %{jobs: [%{id: ^id, status: :exited}]}}, 500
+      assert_receive {:shell_jobs, %{jobs: [%{id: ^id, status: :exited}]}}, 1_000
 
       # No waiter, so nothing else could tell the owner anything — and the tool
       # call that asked for the kill already reports the exit, so the manager

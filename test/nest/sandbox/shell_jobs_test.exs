@@ -86,7 +86,14 @@ defmodule Nest.Sandbox.ShellJobsTest do
 
     assert :ok = ShellJobs.kill(key, id)
     assert :ok = ShellJobs.subscribe(key, id, self())
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+
+    # Every `{:shell_job_exit, …}` fence in this file is 1 s — the suite's fence
+    # bound (`SMELLS.md`, sized in `notes/sketchy-slow-tests.md` §11) — because
+    # the event behind it is a real `bwrap` job starting, running and exiting
+    # through the shared manager. Measured: the whole chain is ~8 ms, and
+    # `ShellJobsNoticeTest`'s identical 500 ms fences did fail a full-suite run
+    # at load 3 with the frame still absent.
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
     assert [%{id: ^id, status: :exited, killed: true}] = ShellJobs.list(key)
   end
 
@@ -110,7 +117,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # asked to stop.
     assert_received {:agent_jobs, %{space_id: ^space_id, name: ^name, count: 1}}
 
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
 
     # The exit is the change the sidebar needs: 0, even though the finished job
     # is still in `list/1` for `shell-wait`/`shell-list`.
@@ -141,7 +148,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # The one real wait in this test: the process has to actually die. Bounded
     # at the file's ceiling for a killed job, and it is an event being waited
     # for, not a clock.
-    assert_receive {:shell_job_exit, ^id, code}, 500
+    assert_receive {:shell_job_exit, ^id, code}, 1_000
 
     # A call, so the manager has finished the `:DOWN` callback — and therefore
     # issued the list frame — before this returns.
@@ -202,7 +209,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # Measured: a whole `bwrap` + `true` start->exit->`DOWN`->manager cycle is
     # 10-20 ms, and 3 `--cover` runs of this file under 16 CPU burners were 18
     # tests, 0 failures each.
-    assert_receive {:shell_job_exit, ^id, 0}, 500
+    assert_receive {:shell_job_exit, ^id, 0}, 1_000
 
     # `finish_job/3` removes the host script and *then* broadcasts the job list,
     # so the broadcast is the happens-after event for "the script is gone". It
@@ -254,7 +261,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
 
     assert :ok = ShellJobs.kill(key, id)
     assert :ok = ShellJobs.subscribe(key, id, self())
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
 
     assert {:ok, _} = start_background("sleep 30", tmp, key)
   end
@@ -315,7 +322,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # is queued behind that same callback.
     assert :ok = ShellJobs.subscribe(key, id, self())
     assert :ok = ShellJobs.kill(key, id)
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
     refute ShellJobs.live_in_space?(space_id)
 
     # ... and `stop_all/1` drops the agent's jobs, so nothing is live after it.
@@ -538,7 +545,27 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # `Info.list/2` puts *running* jobs first (#174), so a half-exited set would
     # be ordered by liveness rather than by start time — which is the other
     # test's subject, not this one's.
-    for id <- ids, do: assert_receive({:shell_job_exit, ^id, 0}, 1_000)
+    #
+    # One deadline for all eleven waits, not one per job. The wait is already an
+    # event (the exit frame `start_job/1` registered this process for), so the
+    # only thing a bound can do is cap how long a *stuck* job costs; sharing it
+    # keeps that cap at one second in total instead of eleven of them.
+    #
+    # One second, not a tighter shared window: it is the bound every other
+    # `{:shell_job_exit, …}` fence in this file uses, and the file has the
+    # evidence for why — `ShellJobsNoticeTest`'s 500 ms fences on this same
+    # chain did fail a full-suite run at load 3 with the frame still absent. A
+    # single `bwrap` exit can be delayed past 500 ms, and eleven events make a
+    # straggler more likely, not less. The measured total (14.5–14.6 ms across a
+    # full suite at load 3.4, 17.6 ms file-only) is ~57–69x under it, and the
+    # work behind it is real: each job is a real `bwrap` spawn, which is why this
+    # ceiling cannot be replaced by an assertion that does not wait at all.
+    deadline = System.monotonic_time(:millisecond) + 1_000
+
+    for id <- ids do
+      remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+      assert_receive({:shell_job_exit, ^id, 0}, remaining)
+    end
 
     # Newest first: a listing is read to find what just ran. `trim/2` sorts the
     # other way on purpose, because it deletes the oldest.
