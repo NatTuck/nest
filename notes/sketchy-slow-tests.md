@@ -518,17 +518,19 @@ accessors take the `GenServer.call/3` bound as an optional second argument
 
 ## 12. Load-sensitive waits — the classification
 
-A survey of the suite's *waits* (not its sleeps: there are none — the only
-`Process.sleep` hits under `test/` are the credo lint that forbids it and
-`eventually`'s own polling loop). The deliverable is a classification plus the
+A survey of the suite's *waits*. The deliverable is a classification plus the
 fixes that were actually available, because several of these cannot be made
 clock-free and re-litigating them costs more than recording why.
 
-**The inventory.** One explicit bound above 1 s, `eventually` at 9 call sites
-(§8), 47 `eventually` uses in total, and 488 assertions on the 100 ms
-`assert_reply`/`assert_push`/`assert_receive` default. Most of those are
-stub → reply and answer in microseconds; a bound on a microsecond path is not a
-problem, and widening one is churn. What follows is the part that is *not* that.
+**The inventory.** There are no sleeps: `Process.sleep/1` appears under `test/`
+only in `no_sleep_in_tests.ex` (the credo lint that forbids it) and in
+`eventually`'s own polling loop. `eventually` is used at 34 call sites in 13
+files (§8's "9 across 4" is stale). Several hundred assertions are still on the
+100 ms `assert_reply`/`assert_push`/`assert_receive` default — a line-level count
+says ~300, and multi-line calls put the real number higher, so it is deliberately
+not quoted as one number. Most of those are stub → reply and answer in
+microseconds; a bound on a microsecond path is not a problem, and widening one
+is churn. What follows is the part that is *not* that.
 
 ### 12.1 The `capture_log` fan-out — the one mechanism that actually flaked
 
@@ -604,7 +606,8 @@ pays microseconds and only a real leak reaches it.
 
 ### 12.5 What is deliberately not fixed
 
-* The 488 default-100 ms assertions that are stub → reply. Microsecond paths.
+* The several hundred default-100 ms assertions that are stub → reply.
+  Microsecond paths.
 * The 47 `eventually` sites — §8's ruling stands; the remaining 9 polls are
   registry / `:DOWN`-cleanup / timeline-file reads with no event to wait on.
 * `AgentChannelChatTest`'s `chat:sync` / `chat:status` / `chat:message` replies:
