@@ -72,19 +72,24 @@ defmodule NestWeb.AgentChannelConfigGateTest do
             # the join test below. What each handler owes here is an answer
             # instead of a raise.
             #
-            # 500 ms rather than the 100 ms default, and the reason is measured:
-            # seven of these eight handlers are stub → map → reply and answer in
-            # 15–255 µs, even in a full suite at load 9. The eighth,
-            # `change_model`, calls `Logger.warning/1` **before** it replies
-            # (`NestWeb.AgentChannel.handle_in/3`), and a log call under
-            # `capture_log` costs milliseconds by itself — 3.3 ms measured here
-            # for a bare `Logger.warning/1` — because `:logger` moves callers
-            # into synchronous mode once its handler queue passes
-            # `sync_mode_qlen`. That is what turned 100 ms into a timeout in a
-            # loaded suite, and it cannot be stubbed away: the log is one of the
-            # things this test asserts. So this is a justified bound, not a fast
-            # path — the handlers answer in microseconds, but the one that logs
-            # answers at the logger's speed.
+            # 500 ms rather than the 100 ms default, and the reason is measured.
+            # Seven of these eight handlers are stub → map → reply and answer in
+            # 15–255 µs even in a full suite at load 9. The eighth,
+            # `change_model`, measured 3454 µs, because it calls
+            # `Logger.warning/1` **before** it replies
+            # (`NestWeb.AgentChannel.handle_in/3`). Logging under `capture_log`
+            # is not cheap: `ExUnit.CaptureServer` installs a handler whose
+            # `log/2` runs in the caller and fans the event out to every active
+            # capture in the VM — a full `:ets.tab2list/1`, a format, and a
+            # `StringIO` round-trip each — and it removes the buffered console
+            # handler while it does, so the reply waits on that fan-out. A bare
+            # `Logger.warning/1` measured 3.3 ms on its own here. That is what
+            # turned 100 ms into a timeout in a loaded suite, and it cannot be
+            # stubbed away: the log is one of the things this test asserts. 500
+            # rather than 250 because 500 is `SMELLS.md`'s ceiling and roughly
+            # 140× the measured worst case — a justified bound, not a fast path:
+            # the handlers answer in microseconds, but the one that logs answers
+            # at the logger's speed.
             assert_reply ref, :error, %{"reason" => "config_file_not_regular"}, 500
           end
         end)
