@@ -2,23 +2,20 @@ defmodule Nest.EndpointCache do
   @moduledoc """
   In-memory cache of probed provider endpoint structures.
 
-  Backed by a named ETS table so reads (`get/1`) are lock-free and
-  cheap — the hot path (every agent spawn / chat config build) reads
-  the cache but never blocks on the network. The probe itself is run
-  by `Nest.EndpointProbe`; this process only owns the cache and
-  triggers probes on demand (`probe_and_cache/1`) or at warm-up.
+  The cache is this GenServer's state: reads (`get/1`) are a call to it, which
+  is cheap and, unlike the network probe it stands in front of, never blocks on
+  I/O. The probe itself is run by `Nest.EndpointProbe`; this process only owns
+  the cache and triggers probes on demand (`probe_and_cache/1`) or at warm-up.
 
   Entries persist until invalidated — there is no TTL. Invalidation is
-  event-driven: callers (e.g. `Nest.ChatModel`) invalidate and re-probe
-  when a cached discovery endpoint starts returning `404`.
+  event-driven: callers (e.g. `Nest.ChatModel`) invalidate and re-probe when a
+  cached discovery endpoint starts returning `404`.
   """
 
   use GenServer
 
   alias Nest.DotConfig
   alias Nest.EndpointProbe
-
-  @table :nest_endpoint_cache
 
   @spec start_link(term()) :: GenServer.on_start()
   def start_link(_opts) do
@@ -27,14 +24,11 @@ defmodule Nest.EndpointCache do
 
   @doc """
   Return the cached `Nest.EndpointProbe.EndpointStructure` for a
-  provider, or `nil` when it hasn't been probed. A lock-free ETS read.
+  provider, or `nil` when it hasn't been probed. One call to the cache.
   """
   @spec get(DotConfig.Provider.t()) :: EndpointProbe.EndpointStructure.t() | nil
   def get(provider) do
-    case :ets.lookup(@table, cache_key(provider)) do
-      [{_key, structure}] -> structure
-      [] -> nil
-    end
+    GenServer.call(__MODULE__, {:get, cache_key(provider)})
   end
 
   @doc """
@@ -73,8 +67,6 @@ defmodule Nest.EndpointCache do
 
   @impl true
   def init(_) do
-    :ets.new(@table, [:named_table, :set, :public, read_concurrency: true])
-
     # Warm the cache from real config at startup, but never in tests —
     # tests stub `Req` and shouldn't spawn background HTTP against the
     # real config providers.
@@ -86,14 +78,18 @@ defmodule Nest.EndpointCache do
   end
 
   @impl true
+  def handle_call({:get, key}, _from, state) do
+    # Reads the map directly rather than calling `get/1`: a call to this module
+    # from inside this process would queue behind itself and deadlock.
+    {:reply, Map.get(state, key), state}
+  end
+
   def handle_call({:cache_structure, provider, structure}, _from, state) do
-    :ets.insert(@table, {cache_key(provider), structure})
-    {:reply, :ok, state}
+    {:reply, :ok, Map.put(state, cache_key(provider), structure)}
   end
 
   def handle_call({:invalidate, provider}, _from, state) do
-    :ets.delete(@table, cache_key(provider))
-    {:reply, :ok, state}
+    {:reply, :ok, Map.delete(state, cache_key(provider))}
   end
 
   def handle_call(:warm_up, _from, state) do

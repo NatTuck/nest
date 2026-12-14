@@ -87,7 +87,6 @@ defmodule Nest.Models do
   alias Nest.ChatModel
   alias Nest.DotConfig
   alias Nest.Models.Catalog
-  alias Nest.Models.ContextLimits
   alias Nest.Models.MultiModal
   alias Nest.Models.ScanBudget
 
@@ -215,7 +214,7 @@ defmodule Nest.Models do
   Sources are the provider shapes that `Nest.LLM.Discover`
   recognizes; see `t:Nest.LLM.Discover.source/0`.
 
-  Reads the synchronous cache; never blocks on a network call.
+  Reads this server's state; never blocks on a network call.
   """
   @spec context_limit(provider :: String.t() | nil, model_id :: String.t() | nil) ::
           {source(), pos_integer()} | nil
@@ -223,10 +222,7 @@ defmodule Nest.Models do
   def context_limit(_provider, nil), do: nil
 
   def context_limit(provider, model_id) do
-    case ContextLimits.lookup(provider, model_id) do
-      {:ok, limit} -> limit
-      :unavailable -> GenServer.call(__MODULE__, {:context_limit, provider, model_id})
-    end
+    GenServer.call(__MODULE__, {:context_limit, provider, model_id})
   end
 
   @doc """
@@ -253,8 +249,6 @@ defmodule Nest.Models do
           send(self(), :startup_scan)
         end
 
-        ContextLimits.publish(%{})
-
         {:ok,
          %{
            static_config: config,
@@ -266,8 +260,6 @@ defmodule Nest.Models do
 
       {:error, reason} ->
         Logger.error("Failed to load config: #{inspect(reason)}")
-
-        ContextLimits.publish(%{})
 
         {:ok,
          %{
@@ -562,8 +554,6 @@ defmodule Nest.Models do
         auto_models: scan.auto_models,
         context_limits: scan.context_limits
     }
-
-    ContextLimits.publish(scan.context_limits)
 
     if scan.deadline_fired do
       # The deadline already emitted this scan's completion; surface

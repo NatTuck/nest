@@ -118,9 +118,9 @@ defmodule Nest.ConfigFile do
 
   Warns **once per path per BEAM**, in `:persistent_term`. `ProjectConfig.load/1`
   runs on every prompt composition *and* every caps resolution, so a per-call log
-  would flood the output. `:persistent_term` rather than the ETS table the
-  canonical-workspace memo uses: that table has an owner, so "once per BEAM" was
-  really "once per table lifetime", which made a test flake. A concurrent first
+  would flood the output. `:persistent_term` rather than an ETS table, or any
+  other store with an owner: such a store has a lifetime, so "once per BEAM" was
+  really "once per store lifetime", which made a test flake. A concurrent first
   call can log twice; that is benign.
 
   The keys are never removed, and every `put` costs the VM a scan of all

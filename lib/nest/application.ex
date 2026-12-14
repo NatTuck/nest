@@ -16,13 +16,6 @@ defmodule Nest.Application do
     # Check system dependencies first
     check_system_dependencies!()
 
-    # The parse cache's table is owned by the application, so it lives for the
-    # whole BEAM. Created lazily it is owned by whichever process parses a config
-    # file first — the endpoint cache's warm-up runs in a spawned process — and
-    # dies with it, which a concurrent reader sees as
-    # "the table identifier does not refer to an existing ETS table".
-    Nest.ParseCache.init_table()
-
     # Start the cl100k_base vocabulary build here and await it last.
     #
     # `Tokenizer.load/0` is ~95ms of Rust-side work (parse the bundled
@@ -67,6 +60,14 @@ defmodule Nest.Application do
     tokenizer_task = Task.async(&Tokenizer.load/0)
 
     base_children = [
+      # The config parse cache goes first, ahead of every child that loads a
+      # config file: `Nest.Models.init/1` reads `config.toml`, `Nest.EndpointCache`
+      # warms up from the same file, and an agent's `init/1` resolves its project
+      # root through `Nest.ProjectConfig`. A load that beat the cache would still
+      # be correct — with no cache process `fetch/2` answers `:miss` and the
+      # caller parses — but it would parse a file whose parse was about to become
+      # cacheable, on every start.
+      Nest.ParseCache,
       NestWeb.Telemetry,
       Nest.Repo,
       {Ecto.Migrator,

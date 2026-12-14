@@ -37,7 +37,7 @@ costs nothing: the latch is released and everything proceeds.
 The latch deliberately **does not drain**. Work that was already running when it
 went up is not waited for; the edit cancels it
 (`Nest.Agents.Agent.cancel_tools/2`). That is what lets the reader side be one
-`:ets.member/2` on the hot path (every tool use) with no counter to increment, no
+call to the gate on the hot path (every tool use) with no counter to increment, no
 supervisor to consult and no chance of a leaked count wedging a space.
 
 A counting mutex would have to answer "how much work is in flight?" on every tool
@@ -47,11 +47,14 @@ Cancelling moves that problem to the one place that can solve it — the tool th
 owns the process — and makes the wait unbounded-but-terminating, because the latch
 always comes down (release, owner `:DOWN`, or the TTL).
 
-The claim lives in a `:protected` ETS table owned by the gate process, so reads
-are lock-free from any process; writes go through the server because a write also
-arms the monitor and the timer. The wake-up rides its own PubSub topic
-(`space_gate:<id>`), subscribed by the space's agents (a deferred turn waits for
-it) and by the lobby channels that show the paused banner.
+The claims are the gate process's own state, so `held?/1` is a `GenServer.call`
+rather than a lock-free read, and writes (`hold/3`, `release/1`) were already
+calls because a write also arms the monitor and the timer. What keeps a call on
+the hot path safe is *where the waiting happens*: `await/2` subscribes and then
+`receive`s in the **caller's** process, so a waiter is never inside the gate and
+its own reads cannot queue behind themselves. The wake-up rides its own PubSub
+topic (`space_gate:<id>`), subscribed by the space's agents (a deferred turn waits
+for it) and by the lobby channels that show the paused banner.
 
 ## What can be cancelled, and why that is a rule about time
 
