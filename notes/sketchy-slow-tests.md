@@ -586,7 +586,9 @@ file-only run).
 
 `ShellJobsNoticeTest`'s fences are the same class and were **below the suite's own
 fence bound**: six `assert_receive`s on a real job's exit or notice at 500 ms,
-where §11 rules fences at 1 s. The chain measured 8.0 ms (start 1.6 ms + notice
+where §11 rules fences at 1 s. `ShellJobsTest` had six more of exactly that shape
+(`{:shell_job_exit, …}` at 500 ms, beside three at 1 s), so both files are now
+uniform at 1 s. The chain measured 8.0 ms (start 1.6 ms + notice
 8.0 ms) at load 7.2, so 500 ms looked generous — until a full-suite run at load 3
 failed one with the mailbox still empty at 500 ms. **Fixed** by taking them to
 1 s, the §11 fence bound: ~125x the measured cost, and 2x the observed failure.
