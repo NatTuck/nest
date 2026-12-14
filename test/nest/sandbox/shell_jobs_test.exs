@@ -549,12 +549,18 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # One deadline for all eleven waits, not one per job. The wait is already an
     # event (the exit frame `start_job/1` registered this process for), so the
     # only thing a bound can do is cap how long a *stuck* job costs; sharing it
-    # keeps that cap at 500 ms instead of eleven of them. The number: all eleven
-    # exits together measured 14.5–14.6 ms across a full suite at load 3.4 and
-    # 17.6 ms in a file-only run, so 500 ms is ~28x the measured total — and the
+    # keeps that cap at one second in total instead of eleven of them.
+    #
+    # One second, not a tighter shared window: it is the bound every other
+    # `{:shell_job_exit, …}` fence in this file uses, and the file has the
+    # evidence for why — `ShellJobsNoticeTest`'s 500 ms fences on this same
+    # chain did fail a full-suite run at load 3 with the frame still absent. A
+    # single `bwrap` exit can be delayed past 500 ms, and eleven events make a
+    # straggler more likely, not less. The measured total (14.5–14.6 ms across a
+    # full suite at load 3.4, 17.6 ms file-only) is ~57–69x under it, and the
     # work behind it is real: each job is a real `bwrap` spawn, which is why this
     # ceiling cannot be replaced by an assertion that does not wait at all.
-    deadline = System.monotonic_time(:millisecond) + 500
+    deadline = System.monotonic_time(:millisecond) + 1_000
 
     for id <- ids do
       remaining = max(deadline - System.monotonic_time(:millisecond), 0)
