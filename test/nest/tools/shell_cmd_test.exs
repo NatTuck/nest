@@ -274,6 +274,37 @@ defmodule Nest.Tools.ShellCmdTest do
   # time; `Nest.Tools` validates it and hands milliseconds to `execute/5`.
   # These exercise the tool, not just the module, so the argument's schema
   # and its conversion are covered too.
+  test "the tool converts `timeout` from seconds to milliseconds", %{ws: ws} do
+    tool = Tools.get_function("shell-cmd", Mounts.new(ws, nil))
+    test_pid = self()
+
+    # The claim is the *mapping*, so observe the options the tool built rather
+    # than a command that happened to finish. This file runs real `bwrap`
+    # everywhere else; the one exception is here, where the subject is an
+    # argument and a real command could only re-measure the machine — the
+    # end-to-end test below keeps that coverage, and this one pins the number
+    # it cannot (see `SMELLS.md`'s "a timeout used as a barrier").
+    Mimic.stub(Nest.Sandbox, :run, fn _command, _mounts, _caps, opts ->
+      send(test_pid, {:sandbox_run, opts})
+      {:ok, "hi\n"}
+    end)
+
+    assert {:ok, "hi\n"} =
+             tool.function.(%{"command" => "echo hi", "timeout" => 1}, @ctx)
+
+    # Already in the mailbox: the tool returned, so the call happened.
+    assert_received {:sandbox_run, opts}
+    assert opts[:timeout] == 1_000
+
+    # And a value that is not a positive integer of seconds is refused rather
+    # than multiplied, so no `:run` follows it.
+    assert {:error, message} =
+             tool.function.(%{"command" => "echo hi", "timeout" => 1.5}, @ctx)
+
+    assert message =~ "expected a positive integer of seconds"
+    refute_received {:sandbox_run, _opts}
+  end
+
   test "the tool leaves a command that finishes before its bound alone, output intact", %{ws: ws} do
     function = Tools.get_function("shell-cmd", Mounts.new(ws, nil))
 
@@ -282,6 +313,11 @@ defmodule Nest.Tools.ShellCmdTest do
     # handed to `ShellCmd` as milliseconds — would kill it at once). `{:ok, _}`
     # is itself the "not truncated" claim: a timeout comes back as `{:error, _}`
     # with exit code 1.
+    #
+    # The conversion itself is pinned deterministically by the test above; this
+    # one is the end-to-end smoke test behind it, and its margin is the command's
+    # own 0.1 s plus ~7 ms of `bwrap` startup against a one-second bound
+    # (measured: 106.8 ms total).
     assert {:ok, output} =
              function.function.(
                %{"command" => "echo one; sleep 0.1; echo two", "timeout" => 1},
