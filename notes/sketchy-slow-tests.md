@@ -580,17 +580,21 @@ costs — and each job is a real `bwrap` spawn, which is why it cannot be replac
 by an assertion that does not wait at all.
 
 **Fixed** by sharing one deadline across the eleven waits instead of giving each
-its own 1 s window: worst case 500 ms rather than 11 x 1 s, and 500 ms is ~28x
-the measured total (14.5–14.6 ms across a full suite at load 3.4; 17.6 ms in a
-file-only run).
+its own 1 s window: worst case 1 s in total rather than 11 x 1 s, at ~57–69x the
+measured total (14.5–14.6 ms across a full suite at load 3.4; 17.6 ms in a
+file-only run). The first draft of this used 500 ms, which was wrong on this
+file's own evidence: eleven events make "one of them is a straggler" more likely
+than one does, and a single `bwrap` exit has been seen to pass 500 ms (the next
+paragraph). A shared deadline must not be tighter than the bound it replaces.
 
 `ShellJobsNoticeTest`'s fences are the same class and were **below the suite's own
 fence bound**: six `assert_receive`s on a real job's exit or notice at 500 ms,
 where §11 rules fences at 1 s. `ShellJobsTest` had six more of exactly that shape
-(`{:shell_job_exit, …}` at 500 ms, beside three at 1 s), so both files are now
-uniform at 1 s. The chain measured 8.0 ms (start 1.6 ms + notice
-8.0 ms) at load 7.2, so 500 ms looked generous — until a full-suite run at load 3
-failed one with the mailbox still empty at 500 ms. **Fixed** by taking them to
+(`{:shell_job_exit, …}` at 500 ms, while the file's one other job-exit fence and
+its two `{:DOWN}` fences were already at 1 s), so both files are now uniform at
+1 s. The chain measured 9.6 ms end to end at load 7.2 — the `start_job/1` call
+1.6 ms, then the notice 8.0 ms after it — so 500 ms looked generous, until a
+full-suite run at load 3 failed one with the mailbox still empty at 500 ms. **Fixed** by taking them to
 1 s, the §11 fence bound: ~125x the measured cost, and 2x the observed failure.
 This is the one place in this survey where a *measured* bound was simply too
 tight, and the evidence is a real failure rather than a preference.
@@ -619,8 +623,13 @@ pays microseconds and only a real leak reaches it.
 
 * The several hundred default-100 ms assertions that are stub → reply.
   Microsecond paths.
-* The 47 `eventually` sites — §8's ruling stands; the remaining 9 polls are
-  registry / `:DOWN`-cleanup / timeline-file reads with no event to wait on.
+* The 34 `eventually` call sites across 13 files — §8's ruling stands, and its
+  "9 across 4" is the stale count this section replaces. The residue is not one
+  kind of wait: agent-status and inbox polls, persisted-message polls, marker
+  files (`shell_cmd_test.exs`), a `/proc` read (`namespace_holder_test.exs`), a
+  `ShellJobs.output/2` read (`shell_jobs_foreground_test.exs`), registry and
+  `:DOWN`-cleanup polls, and a timeline file. None of them has a frame to wait
+  on, which is the test for whether `eventually` is the right tool.
 * `AgentChannelChatTest`'s `chat:sync` / `chat:status` / `chat:message` replies:
   one `GenServer.call` to an idle agent, 117 µs measured under 32 CPU burners
   (§11), so the default is right.
