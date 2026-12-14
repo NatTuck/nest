@@ -524,13 +524,21 @@ clock-free and re-litigating them costs more than recording why.
 
 **The inventory.** There are no sleeps: `Process.sleep/1` appears under `test/`
 only in `no_sleep_in_tests.ex` (the credo lint that forbids it) and in
-`eventually`'s own polling loop. `eventually` is used at 34 call sites in 13
-files (§8's "9 across 4" is stale). Several hundred assertions are still on the
-100 ms `assert_reply`/`assert_push`/`assert_receive` default — a line-level count
-says ~300, and multi-line calls put the real number higher, so it is deliberately
-not quoted as one number. Most of those are stub → reply and answer in
-microseconds; a bound on a microsecond path is not a problem, and widening one
-is churn. What follows is the part that is *not* that.
+`eventually`'s own polling loop. `eventually` is used at **28 call sites in 12
+files** (§8's "9 across 4" is stale), counted by walking each test file's parsed
+AST for `eventually` calls — both `eventually(...)` and
+`Eventually.eventually(...)` — rather than by grepping for the text. That method
+matters: a text count is 34, because six of the occurrences are inside
+`sys_get_state_needs_reason_test.exs`'s heredoc fixtures, where they are source
+strings for the lint and not calls. This count has been wrong twice for exactly
+that reason, so: parse the AST, or strip heredocs first, or say you counted text.
+
+Several hundred assertions are still on the 100 ms
+`assert_reply`/`assert_push`/`assert_receive` default — a line-level count says
+~300, and multi-line calls put the real number higher, so it is deliberately not
+quoted as one number. Most of those are stub → reply and answer in microseconds;
+a bound on a microsecond path is not a problem, and widening one is churn. What
+follows is the part that is *not* that.
 
 ### 12.1 The `capture_log` fan-out — the one mechanism that actually flaked
 
@@ -594,10 +602,11 @@ where §11 rules fences at 1 s. `ShellJobsTest` had six more of exactly that sha
 its two `{:DOWN}` fences were already at 1 s), so both files are now uniform at
 1 s. The chain measured 9.6 ms end to end at load 7.2 — the `start_job/1` call
 1.6 ms, then the notice 8.0 ms after it — so 500 ms looked generous, until a
-full-suite run at load 3 failed one with the mailbox still empty at 500 ms. **Fixed** by taking them to
-1 s, the §11 fence bound: ~125x the measured cost, and 2x the observed failure.
-This is the one place in this survey where a *measured* bound was simply too
-tight, and the evidence is a real failure rather than a preference.
+full-suite run at load 3 failed one with the mailbox still empty at 500 ms.
+**Fixed** by taking them to 1 s, the §11 fence bound: ~104x the 9.6 ms measured
+end to end above, and 2x the observed failure. This is the one place in this
+survey where a *measured* bound was simply too tight, and the evidence is a real
+failure rather than a preference.
 
 **What the failure looks like at scale, and what it does not prove.** One
 full-suite run at a 1-minute load average of **7.01** produced **23 failures**,
@@ -612,10 +621,10 @@ That is a measured boundary in one direction only: it says the damage at that
 moment was confined to the real-subprocess class, and it gives a number to check
 against. It is **not** a threshold, and the average is too coarse to be one — a
 1-minute average cannot distinguish "the load was 7" from "it spiked well above 7
-for a few seconds inside that minute", and the same reported average passed twice
-minutes later. What can be said honestly is the sentence above: at a 1-minute
-average of 7.01 we saw 23 failures of this class in one run, and none in two
-later runs at similar reported load.
+for a few seconds inside that minute". What can be said honestly is the sentence
+above, plus the shape of the two passes: at a 1-minute average of 7.01 we saw 23
+failures of this class in one run, and none in a later run at a *similar* average
+(7.03) or in one at 2.97 — so the reported average alone does not decide it.
 
 ### 12.4 Liveness ceilings on a real stop — cannot be removed
 
@@ -641,7 +650,7 @@ pays microseconds and only a real leak reaches it.
 
 * The several hundred default-100 ms assertions that are stub → reply.
   Microsecond paths.
-* The 34 `eventually` call sites across 13 files — §8's ruling stands, and its
+* The 28 `eventually` call sites across 12 files — §8's ruling stands, and its
   "9 across 4" is the stale count this section replaces. The residue is not one
   kind of wait: agent-status and inbox polls, persisted-message polls, marker
   files (`shell_cmd_test.exs`), a `/proc` read (`namespace_holder_test.exs`), a

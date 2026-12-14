@@ -12,9 +12,9 @@ defmodule Eventually do
     * `:timeout` - Maximum time to wait in milliseconds (default: 500)
     * `:interval` - Delay between retries in milliseconds (default: 10)
 
-  The 500 ms default is a floor for *new* call sites. The suite has 34
-  `eventually/2` calls across 13 files (plus 3 more in `eventually_test.exs`,
-  the helper's own test). Twenty-eight pass their own `:timeout`; **six take the
+  The 500 ms default is a floor for *new* call sites. The suite has **28**
+  `eventually` calls across **12** files (3 of them in `eventually_test.exs`, the
+  helper's own test). Twenty-two pass their own `:timeout`; **six take the
   default**, and they are named here because their value depends on it:
   `environment_confirm_test.exs`'s five waits for an unlock drain to persist its
   messages, empty the inbox and settle the agent back to `:idle`, and

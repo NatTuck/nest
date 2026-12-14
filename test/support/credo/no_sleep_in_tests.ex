@@ -15,7 +15,7 @@ defmodule Nest.Credo.Check.NoSleepInTests do
 
   Exempted: `test/support/eventually.ex` (the `eventually/2` helper is
   a general polling primitive. It is not "a small number of tests": the
-  suite has 34 call sites across 13 test files, and every one of them
+  suite has 28 call sites across 12 test files, and every one of them
   waits on state with no PubSub event to wait for instead — an agent
   status or inbox length, a persisted message list, a marker file, a
   `/proc` entry, a `ShellJobs.output/2` read, a registry entry, or the

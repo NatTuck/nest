@@ -8,11 +8,12 @@ defmodule Nest.Tools.ShellCmdTest do
   the erlexec pid that keeps one call's `:DOWN` from ending another's.
 
   Uses real bwrap + `:exec.run/2` — the tool is exercised
-  end-to-end — with **one** exception: the `timeout` conversion test
-  stubs `Nest.Sandbox.run/4`, because its subject is an argument
-  mapping and a real command there could only re-measure the machine.
-  Every other test in this file runs a real command. The stop test
-  pre-seeds the calling
+  end-to-end — with **two** exceptions, both of which stub
+  `Nest.Sandbox.run/4`: the `timeout` conversion test, whose subject is
+  an argument mapping a real command could only re-measure the machine
+  for, and the rejection test, which stubs it to prove a bad `timeout`
+  reaches no run at all. Every other test in this file runs a real
+  command. The stop test pre-seeds the calling
   process's mailbox with `{:stop_chat, self()}` so that
   `collect_output/5`'s `receive` matches it on the first
   iteration instead of waiting for the command to complete
