@@ -538,7 +538,21 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # `Info.list/2` puts *running* jobs first (#174), so a half-exited set would
     # be ordered by liveness rather than by start time — which is the other
     # test's subject, not this one's.
-    for id <- ids, do: assert_receive({:shell_job_exit, ^id, 0}, 1_000)
+    #
+    # One deadline for all eleven waits, not one per job. The wait is already an
+    # event (the exit frame `start_job/1` registered this process for), so the
+    # only thing a bound can do is cap how long a *stuck* job costs; sharing it
+    # keeps that cap at 500 ms instead of eleven of them. The number: all eleven
+    # exits together measured 14.5–14.6 ms across a full suite at load 3.4 and
+    # 17.6 ms in a file-only run, so 500 ms is ~28x the measured total — and the
+    # work behind it is real: each job is a real `bwrap` spawn, which is why this
+    # ceiling cannot be replaced by an assertion that does not wait at all.
+    deadline = System.monotonic_time(:millisecond) + 500
+
+    for id <- ids do
+      remaining = max(deadline - System.monotonic_time(:millisecond), 0)
+      assert_receive({:shell_job_exit, ^id, 0}, remaining)
+    end
 
     # Newest first: a listing is read to find what just ran. `trim/2` sorts the
     # other way on purpose, because it deletes the oldest.
