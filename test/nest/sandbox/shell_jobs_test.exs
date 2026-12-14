@@ -86,7 +86,14 @@ defmodule Nest.Sandbox.ShellJobsTest do
 
     assert :ok = ShellJobs.kill(key, id)
     assert :ok = ShellJobs.subscribe(key, id, self())
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+
+    # Every `{:shell_job_exit, …}` fence in this file is 1 s — the suite's fence
+    # bound (`SMELLS.md`, sized in `notes/sketchy-slow-tests.md` §11) — because
+    # the event behind it is a real `bwrap` job starting, running and exiting
+    # through the shared manager. Measured: the whole chain is ~8 ms, and
+    # `ShellJobsNoticeTest`'s identical 500 ms fences did fail a full-suite run
+    # at load 3 with the frame still absent.
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
     assert [%{id: ^id, status: :exited, killed: true}] = ShellJobs.list(key)
   end
 
@@ -110,7 +117,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # asked to stop.
     assert_received {:agent_jobs, %{space_id: ^space_id, name: ^name, count: 1}}
 
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
 
     # The exit is the change the sidebar needs: 0, even though the finished job
     # is still in `list/1` for `shell-wait`/`shell-list`.
@@ -141,7 +148,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # The one real wait in this test: the process has to actually die. Bounded
     # at the file's ceiling for a killed job, and it is an event being waited
     # for, not a clock.
-    assert_receive {:shell_job_exit, ^id, code}, 500
+    assert_receive {:shell_job_exit, ^id, code}, 1_000
 
     # A call, so the manager has finished the `:DOWN` callback — and therefore
     # issued the list frame — before this returns.
@@ -202,7 +209,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # Measured: a whole `bwrap` + `true` start->exit->`DOWN`->manager cycle is
     # 10-20 ms, and 3 `--cover` runs of this file under 16 CPU burners were 18
     # tests, 0 failures each.
-    assert_receive {:shell_job_exit, ^id, 0}, 500
+    assert_receive {:shell_job_exit, ^id, 0}, 1_000
 
     # `finish_job/3` removes the host script and *then* broadcasts the job list,
     # so the broadcast is the happens-after event for "the script is gone". It
@@ -254,7 +261,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
 
     assert :ok = ShellJobs.kill(key, id)
     assert :ok = ShellJobs.subscribe(key, id, self())
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
 
     assert {:ok, _} = start_background("sleep 30", tmp, key)
   end
@@ -315,7 +322,7 @@ defmodule Nest.Sandbox.ShellJobsTest do
     # is queued behind that same callback.
     assert :ok = ShellJobs.subscribe(key, id, self())
     assert :ok = ShellJobs.kill(key, id)
-    assert_receive {:shell_job_exit, ^id, _code}, 500
+    assert_receive {:shell_job_exit, ^id, _code}, 1_000
     refute ShellJobs.live_in_space?(space_id)
 
     # ... and `stop_all/1` drops the agent's jobs, so nothing is live after it.
