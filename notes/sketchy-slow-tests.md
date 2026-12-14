@@ -599,6 +599,24 @@ full-suite run at load 3 failed one with the mailbox still empty at 500 ms. **Fi
 This is the one place in this survey where a *measured* bound was simply too
 tight, and the evidence is a real failure rather than a preference.
 
+**What the failure looks like at scale, and what it does not prove.** One
+full-suite run at a 1-minute load average of **7.01** produced **23 failures**,
+every one of them a real-subprocess wait — `{:shell_job_exit, …}` and
+`{:DOWN, …}` receives, plus a `bwrap` command that hit the 3 s per-test ceiling —
+with the suite taking 7.5 s. The same suite passed at a 1-minute average of 2.97
+(4.7 s) and again at 7.03 inside `mix precommit` (4.9 s), and the leaked
+`unshare`/`bash` namespace holders left behind by the failed run cleared
+themselves.
+
+That is a measured boundary in one direction only: it says the damage at that
+moment was confined to the real-subprocess class, and it gives a number to check
+against. It is **not** a threshold, and the average is too coarse to be one — a
+1-minute average cannot distinguish "the load was 7" from "it spiked well above 7
+for a few seconds inside that minute", and the same reported average passed twice
+minutes later. What can be said honestly is the sentence above: at a 1-minute
+average of 7.01 we saw 23 failures of this class in one run, and none in two
+later runs at similar reported load.
+
 ### 12.4 Liveness ceilings on a real stop — cannot be removed
 
 `AgentTestLifecycle`'s `@stop_ms 150` is **already event-driven**: `stop_pid/2`
