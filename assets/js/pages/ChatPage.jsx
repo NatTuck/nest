@@ -138,6 +138,7 @@ export function ChatPage() {
     parentName,
     depth,
     model,
+    maxToolCalls,
     vocation,
     currentMode: currentModeFromCache,
     waitingForResponse,
@@ -172,6 +173,7 @@ export function ChatPage() {
         parentName: cache?.parentName ?? null,
         depth: cache?.depth ?? 0,
         model: cache?.model ?? null,
+        maxToolCalls: cache?.maxToolCalls ?? null,
         vocation: cache?.vocation ?? null,
         currentMode: cache?.currentMode ?? null,
         waitingForResponse: cache?.waitingForResponse ?? false,
@@ -445,20 +447,22 @@ export function ChatPage() {
     joinAgent(name, spaceId);
   };
 
-  // Push a new model to the server. Reset any previous error
-  // before firing so a typo'd provider doesn't lock the user
-  // out of retrying from a clean slate. The server's
-  // `agent:updated` broadcast (lobby) and `chat:status`
-  // (per-agent) both flow through
-  // `applyAgentModelUpdate` so the cache and `agents` list
-  // reconcile themselves.
+  // Push model/thinking/max-tool-calls edits to the server. Reset any previous
+  // error first so a bad provider doesn't lock the user out of a retry.
   const handleSaveAgentEdits = (draft) => {
     setChangeModelError(null);
     setModelPickerOpen(false);
 
-    editAgent(name, spaceId, draft.model, undefined, (err) => {
-      setChangeModelError(describeEditError(err));
-    });
+    editAgent(
+      name,
+      spaceId,
+      draft.model,
+      draft.max_tool_calls,
+      undefined,
+      (err) => {
+        setChangeModelError(describeEditError(err));
+      },
+    );
   };
 
   // Dismiss a chat-task error without re-joining the channel.
@@ -679,6 +683,8 @@ export function ChatPage() {
           onClose={() => setModelPickerOpen(false)}
           onSave={handleSaveAgentEdits}
           model={model}
+          maxToolCalls={maxToolCalls}
+          spaceDefaultMaxToolCalls={space?.default_max_tool_calls ?? null}
         />
       </div>
       <PanePanel name={name} spaceId={spaceId} />

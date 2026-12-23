@@ -168,12 +168,11 @@ defmodule Nest.Agents.AgentTestHelpers do
     # `Agents.create_agent/3`.
     agent_name = "agent#{System.unique_integer([:positive])}"
 
-    # A workspace and the context-warnings setting are the *space's*, so a test
-    # that names one is naming its space's — `Agents.create_agent/3` has no such
-    # option. The setting is off unless a test says otherwise (the column's
-    # default, issue #176), so a test that pins a notice opts in with
-    # `start_agent(%{context_warnings: true})`.
-    {space_attrs, attrs} = Map.split(attrs, [:workspace_path, :context_warnings])
+    # A workspace, the context-warnings setting and the space default tool-call
+    # cap are the *space's* (`Agents.create_agent/3` has no such option); the
+    # setting is off unless a test opts in with `start_agent(%{context_warnings: true})`.
+    space_keys = [:workspace_path, :context_warnings, :default_max_tool_calls]
+    {space_attrs, attrs} = Map.split(attrs, space_keys)
 
     # Create a fresh space for this agent. The space_id is the
     # first positional arg to `Agents.create_agent/3`; everything
@@ -694,7 +693,8 @@ defmodule Nest.Agents.AgentTestHelpers do
       name: Map.get(attrs, :name),
       vocation_id: Map.get(attrs, :vocation_id),
       created_by_user_id: Map.get(attrs, :created_by_user_id),
-      shared: Map.get(attrs, :shared, false)
+      shared: Map.get(attrs, :shared, false),
+      max_tool_calls: Map.get(attrs, :max_tool_calls)
     )
   end
 end

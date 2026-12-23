@@ -300,6 +300,28 @@ describe("store", () => {
       expect(useStore.getState().agentsCache["agent-1"].jobs).toEqual([]);
     });
 
+    it("stores maxToolCalls and maxToolCallsEffective from the init payload", () => {
+      useStore.getState().setAgentConnecting("agent-1");
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+        maxToolCalls: 12,
+        maxToolCallsEffective: 12,
+      });
+
+      const cache = useStore.getState().agentsCache["agent-1"];
+      expect(cache.maxToolCalls).toBe(12);
+      expect(cache.maxToolCallsEffective).toBe(12);
+
+      // A later join that omits them keeps the cached values rather than
+      // dropping them (`chat:status` frames do not carry them).
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+      });
+      expect(useStore.getState().agentsCache["agent-1"].maxToolCalls).toBe(12);
+    });
+
     it("uses payload model when provided", () => {
       useStore.getState().setAgentConnecting("agent-1");
       useStore.getState().setAgentConnected("agent-1", {

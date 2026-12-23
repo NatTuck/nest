@@ -93,6 +93,8 @@ export function describeEditError(err) {
       return "Agent is busy. Wait for the current chat to finish before editing.";
     case "invalid_model":
       return "That model isn't configured on the server.";
+    case "invalid_max_tool_calls":
+      return "Max tool calls must be a whole number of at least 1.";
     case "context_overflow":
       return "The conversation is too full to record the change. Compact or start a new session.";
     case "not_found":
@@ -129,6 +131,8 @@ export function describeSpaceEditError(err) {
       // The server validates the backend by *value*, so this is a choice the
       // user just made, not a failed request.
       return "That sandbox backend isn't one this server implements.";
+    case "invalid_max_tool_calls":
+      return "Default max tool calls must be a whole number of at least 1.";
     case "not_found":
       return "Space not found. Refresh the page and try again.";
     case "space_changing":
@@ -175,6 +179,8 @@ export function describeCreateError(err) {
       return "No agent vocation is configured on the server.";
     case "invalid_agent_name":
       return "Agent names can only contain letters, numbers, dashes and underscores.";
+    case "invalid_max_tool_calls":
+      return "Max tool calls must be a whole number of at least 1.";
     case "scratch_path_taken":
       // The name is free, but the host directory Nest would use for this
       // agent's scratch already exists and is not Nest's — so Nest will not

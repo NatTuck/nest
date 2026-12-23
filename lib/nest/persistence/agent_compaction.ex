@@ -162,7 +162,12 @@ defmodule Nest.Persistence.AgentCompaction do
         %SystemPrompt.Identity{
           depth: agent.depth || 0,
           provider: ChatModel.resolve_provider(agent.model),
-          model: ChatModel.model_name(agent.model)
+          model: ChatModel.model_name(agent.model),
+          max_tool_calls:
+            AgentConfig.resolve_max_tool_calls(
+              agent.max_tool_calls,
+              environment.default_max_tool_calls
+            )
         }
       )
 

@@ -607,6 +607,12 @@ defmodule Nest.Agents.Agent.Broadcasts do
       retryAttempt: Machine.retry_attempt(live.machine),
       retryMax: Machine.retry_max(),
       model: model_payload(state.model),
+      # The per-agent tool-call cap override (#252), and the effective cap it
+      # resolves to (agent override -> space default -> configured value). The
+      # override is what the edit form shows; the effective value is what the
+      # agent actually runs with.
+      maxToolCalls: live.max_tool_calls_override,
+      maxToolCallsEffective: live.max_tool_calls,
       workspacePath: Mounts.workspace(state.mounts),
       contextLimit: metrics.context_limit,
       contextLimitSource: metrics.context_limit_source,

@@ -110,7 +110,9 @@ defmodule Nest.TestSupport.MachineTestHelpers do
       # is used to drive reachable at all: the setting is off by default
       # (issue #176), and the tests that pin "nothing is announced" say so by
       # overriding this one key.
-      context_warnings: true
+      context_warnings: true,
+      # The effective tool-call cap (#252), nil = "use the configured value".
+      max_tool_calls: nil
     }
   end
 

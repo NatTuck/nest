@@ -212,5 +212,16 @@ defmodule Nest.Agents.Agent.ChatState.Live do
             # resync; see `Nest.Agents.Agent.Broadcasts.inbox_append/2`. Reset
             # with the queue on restart, which is why a *lower* sequence is
             # treated as a gap by the client too.
-            inbox_seq: 0
+            inbox_seq: 0,
+            # The effective tool-call cap (#252): agent override -> space default
+            # -> configured `max-tool-iterations` -> 99, resolved at start and
+            # moved by an agent edit (`Nest.Agents.Agent.ModelHandler`). The
+            # turn driver reads this (`Turn.build_ctx/2`), and the system prompt
+            # states the value it started with.
+            max_tool_calls: nil,
+            # The raw per-agent override (`agents.max_tool_calls`), or nil when
+            # the agent inherits. Kept beside the effective value so the edit
+            # form and wire payloads can show what the row holds rather than
+            # what it resolves to.
+            max_tool_calls_override: nil
 end

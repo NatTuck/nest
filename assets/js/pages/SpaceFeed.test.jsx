@@ -104,6 +104,8 @@ const SPACE = {
   sandbox_backend: "bwrap",
   // Off, the column's default (issue #176).
   context_warnings: false,
+  // The space's default max-tool-calls override (#252); null = server default.
+  default_max_tool_calls: null,
 };
 
 const BLUEPRINT = { id: 10, name: "Tabletop RPG" };

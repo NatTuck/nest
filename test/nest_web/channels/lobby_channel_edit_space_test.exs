@@ -160,6 +160,83 @@ defmodule NestWeb.LobbyChannelEditSpaceTest do
       assert row.workspace_path == space.workspace_path
     end
 
+    test "sets and clears the space's default max tool calls", %{socket: socket} do
+      {:ok, space} =
+        Spaces.create_space(socket.assigns.user_id, %{
+          name: "tool-calls-#{System.unique_integer([:positive])}",
+          workspace_path: AgentTestHelpers.default_test_workspace()
+        })
+
+      assert space.default_max_tool_calls == nil
+
+      assert_reply push(socket, "edit_space", %{
+                     "space_id" => space.id,
+                     "default_max_tool_calls" => 12
+                   }),
+                   :ok,
+                   reply,
+                   500
+
+      assert reply["default_max_tool_calls"] == 12
+      assert Spaces.get_space(space.id).default_max_tool_calls == 12
+
+      assert_push "space:updated",
+                  %{"space" => %Spaces.Space{id: _, default_max_tool_calls: 12}},
+                  500
+
+      # nil clears the default (falls back to the configured cap).
+      assert_reply push(socket, "edit_space", %{
+                     "space_id" => space.id,
+                     "default_max_tool_calls" => nil
+                   }),
+                   :ok,
+                   cleared,
+                   500
+
+      assert cleared["default_max_tool_calls"] == nil
+      assert Spaces.get_space(space.id).default_max_tool_calls == nil
+    end
+
+    test "create_space stores the root agent override and the space default", %{socket: socket} do
+      ref =
+        push(
+          socket,
+          "create_space",
+          create_space_payload(%{
+            "name" => "tool-caps-#{System.unique_integer([:positive])}",
+            "model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"},
+            "max_tool_calls" => 4,
+            "default_max_tool_calls" => 11
+          })
+        )
+
+      assert_reply ref, :ok, %{"space_id" => space_id, "name" => name}, 500
+      AgentTestHelpers.ensure_cleanup(name)
+
+      space = Spaces.get_space(space_id)
+      assert space.default_max_tool_calls == 11
+
+      {:ok, row} = Nest.Persistence.fetch_agent(space_id, name)
+      assert row.max_tool_calls == 4
+    end
+
+    test "create_space refuses a non-positive tool-call cap", %{socket: socket} do
+      for key <- ["max_tool_calls", "default_max_tool_calls"], value <- [0, "four"] do
+        ref =
+          push(
+            socket,
+            "create_space",
+            create_space_payload(%{
+              "name" => "bad-caps-#{System.unique_integer([:positive])}",
+              "model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"},
+              key => value
+            })
+          )
+
+        assert_reply ref, :error, %{"reason" => "invalid_payload"}, 500
+      end
+    end
+
     test "refuses a payload that is not a boolean, or names no space", %{socket: socket} do
       # Four arms: a `network_access` or a `context_warnings` that is not a
       # boolean, no editable field at all, and a payload the validator would
@@ -169,6 +246,8 @@ defmodule NestWeb.LobbyChannelEditSpaceTest do
             %{"space_id" => 1, "context_warnings" => "yes"},
             %{"space_id" => 1, "max_agents" => "yes"},
             %{"space_id" => 1, "max_agents" => 0},
+            %{"space_id" => 1, "default_max_tool_calls" => 0},
+            %{"space_id" => 1, "default_max_tool_calls" => "many"},
             %{"space_id" => 1},
             %{"network_access" => true}
           ] do

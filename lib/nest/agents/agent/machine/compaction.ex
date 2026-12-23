@@ -206,6 +206,10 @@ defmodule Nest.Agents.Agent.Machine.Compaction do
         :http
       )
 
+    # The compactor's own turn is a runtime job, not the agent's chat turn, so
+    # its iteration budget is the configured value rather than the agent's
+    # per-agent cap (#252) — a low cap on an agent must not make its own
+    # compaction unable to run.
     machine = %{
       machine
       | work: %{

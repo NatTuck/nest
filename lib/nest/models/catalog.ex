@@ -10,6 +10,8 @@ defmodule Nest.Models.Catalog do
   calls this to answer `list/0` and to build every PubSub payload.
   """
 
+  alias Nest.DotConfig
+  alias Nest.DotConfig.ModelIndex
   alias Nest.Models.MultiModal
   alias Nest.Models.ThinkingEffort
 
@@ -59,10 +61,46 @@ defmodule Nest.Models.Catalog do
         # surfaces as the provider's own error rather than being pre-emptively
         # hidden here. Keyed by `{provider, name}` because two providers may
         # serve the same name and disagree about what it accepts.
-        "thinking_levels" => ThinkingEffort.effective(model, auto)
+        "thinking_levels" => ThinkingEffort.effective(model, auto),
+        # The resolved default reasoning-effort level when an agent's model map
+        # states none (#252): per-model config -> provider default -> global
+        # config default -> hardcoded fallback. The UI's `default` option shows
+        # the actual value this resolves to, so the picker states what will be
+        # sent rather than an opaque "default".
+        "default_thinking_effort" =>
+          default_thinking_effort(state.static_config, providers, model.provider_name, model.name)
       }
     end)
   end
+
+  # The default reasoning-effort level for one model when the agent states none.
+  # Mirrors `Nest.Agents.Agent.Config.resolve_thinking_effort/1`'s chain, minus
+  # the per-agent explicit value: per-model `thinking-effort`, then the
+  # provider's `default-thinking-effort`, then the global default, then the
+  # hardcoded fallback. Reads the in-memory static config, never the file.
+  defp default_thinking_effort(static_config, providers, provider_name, model_name) do
+    model_effort(static_config, provider_name, model_name) ||
+      provider_effort(providers, provider_name) ||
+      global_effort(static_config) ||
+      DotConfig.default_thinking_effort()
+  end
+
+  defp model_effort(static_config, provider_name, model_name) do
+    case ModelIndex.get(static_config, provider_name, model_name) do
+      nil -> nil
+      model -> model.thinking_effort
+    end
+  end
+
+  defp provider_effort(providers, provider_name) do
+    case Map.get(providers, provider_name) do
+      %{default_thinking_effort: effort} when not is_nil(effort) -> effort
+      _provider -> nil
+    end
+  end
+
+  defp global_effort(%{default_thinking_effort: effort}) when not is_nil(effort), do: effort
+  defp global_effort(_static_config), do: nil
 
   # While a scan is active, `state.auto_models`/`state.context_limits`
   # still hold the previous scan's completed values. Read from the

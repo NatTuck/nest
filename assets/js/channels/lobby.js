@@ -47,6 +47,9 @@ export function joinLobby(onOk, onError) {
     }
     store.setBlueprints(payload.blueprints || []);
     store.setSuggestedName(payload.suggested_name);
+    // Server defaults: the level "default" stands for and the max-tool-calls fallback.
+    store.setDefaultThinkingEffort(payload.default_thinking_effort ?? null);
+    store.setDefaultMaxToolCalls(payload.default_max_tool_calls ?? null);
     if (payload.current_user !== undefined) {
       store.setCurrentUser(payload.current_user);
     }
@@ -147,10 +150,9 @@ export function joinLobby(onOk, onError) {
   });
 
   lobbyChannel.on("agent:updated", (payload) => {
-    const store = getStore();
-    if (payload?.name && payload?.model) {
-      store.applyAgentModelUpdate(payload.name, payload.model);
-    }
+    const { name, model, max_tool_calls } = payload ?? {};
+    if (name && model)
+      getStore().applyAgentModelUpdate(name, model, max_tool_calls);
   });
 
   // A space-scoped status frame (#53). Only spaces this client is
@@ -259,6 +261,8 @@ export function createSpace(model, vocationSlug, onOk, onError, opts = {}) {
     payload.context_warnings = opts.context_warnings;
   }
   if (opts.sandbox_backend) payload.sandbox_backend = opts.sandbox_backend;
+  const max = opts.max_tool_calls;
+  if (Number.isInteger(max)) payload.max_tool_calls = max;
   // A workspace is the space's, and `Space.create_changeset/2` requires one, so
   // dropping this field made every create fail with `workspace_required` no
   // matter what the form said.
@@ -322,6 +326,7 @@ export function editSpace(spaceId, values, onOk, onError) {
     sandbox_backend: values.sandbox_backend,
     context_warnings: values.context_warnings,
     max_agents: values.max_agents,
+    default_max_tool_calls: values.default_max_tool_calls ?? null,
   };
 
   // The second push of a two-phase edit: the user has seen what the first one
@@ -566,11 +571,10 @@ export function changeAgentModel(name, spaceId, model, onOk, onError) {
 }
 
 /**
- * Edit an agent's model (and thinking level) via the lobby's `edit_agent`
- * action. The working directory is not here: a workspace is a *space*
- * property, so it is edited on the space.
+ * Edit an agent's model, thinking level and max tool calls via the lobby's
+ * `edit_agent` action. A workspace is a *space* property, edited on the space.
  */
-export function editAgent(name, spaceId, model, onOk, onError) {
+export function editAgent(name, spaceId, model, maxToolCalls, onOk, onError) {
   if (!lobbyChannel) {
     if (onError) onError(new Error("Not connected to lobby"));
     return;
@@ -585,6 +589,8 @@ export function editAgent(name, spaceId, model, onOk, onError) {
       thinking_level: model.thinking_level ?? null,
     },
   };
+  // `undefined` leaves the override alone; `null` clears it (inherit).
+  if (maxToolCalls !== undefined) payload.max_tool_calls = maxToolCalls;
 
   lobbyChannel
     .push("edit_agent", payload)

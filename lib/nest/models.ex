@@ -128,6 +128,10 @@ defmodule Nest.Models do
       numbers, and a level a model turns out to reject is reported by the
       model's own error rather than filtered out here. See
       `Nest.Models.ThinkingEffort`.
+    * `"default_thinking_effort"` — the resolved default reasoning-effort level
+      for this model when an agent's model map states none (#252): per-model
+      config, then provider default, then global default, then the hardcoded
+      fallback. The UI's `default` option displays it.
   """
   @spec list() :: [map()]
   def list, do: GenServer.call(__MODULE__, :list)

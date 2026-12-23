@@ -33,6 +33,32 @@ defmodule Nest.Persistence.AgentAttrs do
     end
   end
 
+  @doc """
+  Update the `max_tool_calls` column on an agent row. `nil` clears the
+  override, so the agent inherits its space's default; a stated value is a
+  positive integer (the row's CHECK is the canonical guard).
+  """
+  @spec update_agent_max_tool_calls(integer(), String.t(), pos_integer() | nil) ::
+          :ok | {:error, term()}
+  def update_agent_max_tool_calls(space_id, name, value)
+      when is_nil(value) or (is_integer(value) and value > 0) do
+    case Persistence.fetch_agent(space_id, name) do
+      {:ok, %PersistedAgent{id: agent_id}} ->
+        from(a in PersistedAgent, where: a.id == ^agent_id)
+        |> Repo.update_all(
+          set: [
+            max_tool_calls: value,
+            updated_at: Persistence.now()
+          ]
+        )
+
+        :ok
+
+      {:error, :not_found} ->
+        {:error, :not_found}
+    end
+  end
+
   @spec update_agent_mode(integer(), String.t(), String.t()) :: :ok | {:error, term()}
   def update_agent_mode(space_id, name, mode) do
     case Persistence.fetch_agent(space_id, name) do

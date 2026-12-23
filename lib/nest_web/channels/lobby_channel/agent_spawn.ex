@@ -110,7 +110,8 @@ defmodule NestWeb.LobbyChannel.AgentSpawn do
     case Agents.create_agent(space_id, model,
            name: payload["name"],
            vocation_id: vocation.id,
-           created_by_user_id: socket.assigns.user_id
+           created_by_user_id: socket.assigns.user_id,
+           max_tool_calls: payload["max_tool_calls"]
          ) do
       {:ok, name} ->
         # The same frame the space-creation path emits, on the space topic: the
@@ -171,7 +172,8 @@ defmodule NestWeb.LobbyChannel.AgentSpawn do
     valid =
       optional?(payload, "name", &is_binary/1) and
         optional?(payload, "vocation", &is_binary/1) and
-        optional?(payload, "model", &is_map/1)
+        optional?(payload, "model", &is_map/1) and
+        optional?(payload, "max_tool_calls", &(is_integer(&1) and &1 > 0))
 
     if valid, do: :ok, else: :invalid_payload
   end

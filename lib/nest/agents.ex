@@ -75,7 +75,8 @@ defmodule Nest.Agents do
       shared: Keyword.get(opts, :shared, false),
       parent_id: Keyword.get(opts, :parent_id),
       parent_name: Keyword.get(opts, :parent_name),
-      depth: Keyword.get(opts, :depth, 0)
+      depth: Keyword.get(opts, :depth, 0),
+      max_tool_calls: Keyword.get(opts, :max_tool_calls)
     }
   end
 
@@ -213,7 +214,9 @@ defmodule Nest.Agents do
       owed_replies: info.owed_replies,
       last_error: info.last_error,
       retry_attempt: info.retry_attempt,
-      retry_max: info.retry_max
+      retry_max: info.retry_max,
+      max_tool_calls: info.max_tool_calls,
+      max_tool_calls_effective: info.max_tool_calls_effective
     }
 
     {:ok, agent}
@@ -638,9 +641,9 @@ defmodule Nest.Agents do
   (`spaces.workspace_path`), so it is edited on the space, not on one of its
   agents.
   """
-  @spec edit_agent(integer(), String.t(), map()) :: :ok | {:error, term()}
-  def edit_agent(space_id, name, new_model) when is_map(new_model) do
-    with_agent(space_id, name, &Agent.edit_agent(&1, new_model))
+  @spec edit_agent(integer(), String.t(), map(), keyword()) :: :ok | {:error, term()}
+  def edit_agent(space_id, name, new_model, opts \\ []) when is_map(new_model) do
+    with_agent(space_id, name, &Agent.edit_agent(&1, new_model, opts))
   end
 
   @doc """

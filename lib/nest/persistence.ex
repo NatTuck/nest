@@ -67,7 +67,8 @@ defmodule Nest.Persistence do
   alias Nest.Vocations
 
   # The space properties an agent's attrs carry (see `put_space_properties/1`).
-  @space_properties [:sandbox_backend, :network_access, :workspace_path, :context_warnings]
+  @space_properties [:sandbox_backend, :network_access, :workspace_path, :context_warnings] ++
+                      [:space_default_max_tool_calls]
 
   @doc """
   Resolve a `vocation_id` to a loaded `Vocations.Vocation`
@@ -133,6 +134,7 @@ defmodule Nest.Persistence do
       |> Map.put_new(:network_access, environment.network_access)
       |> Map.put_new(:workspace_path, environment.workspace_path)
       |> Map.put_new(:context_warnings, environment.context_warnings)
+      |> Map.put_new(:space_default_max_tool_calls, environment.default_max_tool_calls)
       |> Map.put(:space_name, prompt_space_name(space_id, environment.sandbox_backend))
     end
   end
@@ -222,6 +224,7 @@ defmodule Nest.Persistence do
         depth: Map.get(attrs, :depth, 0),
         created_by_user_id: Map.get(attrs, :created_by_user_id),
         shared: Map.get(attrs, :shared, false),
+        max_tool_calls: Map.get(attrs, :max_tool_calls),
         inserted_at: now,
         updated_at: now
       }
@@ -536,6 +539,8 @@ defmodule Nest.Persistence do
       sandbox_backend: environment.sandbox_backend,
       network_access: environment.network_access,
       context_warnings: environment.context_warnings,
+      max_tool_calls: row.max_tool_calls,
+      space_default_max_tool_calls: environment.default_max_tool_calls,
       # Only a `"none"` space's prompt reads it; see `prompt_space_name/2`.
       space_name: prompt_space_name(row.space_id, environment.sandbox_backend),
       space_notice_pending: row.space_notice_pending == true,
@@ -625,12 +630,10 @@ defmodule Nest.Persistence do
     |> Repo.one()
   end
 
-  @doc """
-  Update the `model` column on an agent row.
-  """
-  defdelegate update_agent_model(space_id, name, model_map),
-    to: Nest.Persistence.AgentAttrs,
-    as: :update_agent_model
+  @doc "Update the `model` column on an agent row."
+  defdelegate update_agent_model(space_id, name, model_map), to: Nest.Persistence.AgentAttrs
+
+  defdelegate update_agent_max_tool_calls(space_id, name, value), to: Nest.Persistence.AgentAttrs
 
   @doc """
   Persist an agent's mode (`Nest.Modes`).

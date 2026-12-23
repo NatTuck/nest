@@ -92,9 +92,77 @@ describe("SpawnAgentDialog", () => {
       screen.getByRole("option", { name: "qwen3.5-plus (model-studio)" }),
     ).toBeInTheDocument();
 
-    // The thinking level is sent to the model on every spawn, and the form has
-    // no control for it — so it is named on screen rather than implied.
-    expect(screen.getByText(/Thinking level: low/)).toBeInTheDocument();
+    // The same agent fields as the edit dialog: thinking level (default =
+    // server default) and a max-tool-calls override.
+    expect(screen.getByLabelText("Thinking Level")).toHaveValue("");
+    expect(screen.getByLabelText("Max tool calls")).toHaveValue(null);
+  });
+
+  it("sends the chosen thinking level and max tool calls override", () => {
+    useStore.setState({
+      models: [
+        {
+          name: "qwen3.5-plus",
+          provider: "model-studio",
+          thinking_levels: ["off", "low", "high"],
+          default_thinking_effort: "low",
+        },
+      ],
+    });
+    renderDialog();
+
+    fireEvent.change(screen.getByLabelText(/model/i), {
+      target: { value: "model-studio/qwen3.5-plus" },
+    });
+    fireEvent.change(screen.getByLabelText("Thinking Level"), {
+      target: { value: "high" },
+    });
+    fireEvent.change(screen.getByLabelText("Max tool calls"), {
+      target: { value: "12" },
+    });
+    submit();
+
+    expect(spawnAgent).toHaveBeenCalledWith(
+      {
+        space_id: SPACE_ID,
+        vocation: "researcher",
+        model: {
+          name: "qwen3.5-plus",
+          provider: "model-studio",
+          thinking_level: "high",
+        },
+        max_tool_calls: 12,
+      },
+      expect.any(Function),
+      expect.any(Function),
+    );
+  });
+
+  it("blocks submit with an invalid max tool calls value", () => {
+    renderDialog();
+    chooseModel();
+    fireEvent.change(screen.getByLabelText("Max tool calls"), {
+      target: { value: "0" },
+    });
+    submit();
+
+    expect(spawnAgent).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /whole number of at least 1/i,
+    );
+  });
+
+  it("shows the resolved default max tool calls in the placeholder and help text", () => {
+    useStore.setState({ defaultMaxToolCalls: 25 });
+    renderDialog({ spaceDefaultMaxToolCalls: 40 });
+
+    expect(screen.getByLabelText("Max tool calls")).toHaveAttribute(
+      "placeholder",
+      "40",
+    );
+    expect(
+      screen.getByText("Leave blank to use the default of 40."),
+    ).toBeInTheDocument();
   });
 
   it("offers both providers' copies of a model name, and sends the chosen one", () => {
@@ -124,7 +192,7 @@ describe("SpawnAgentDialog", () => {
         model: {
           name: "qwen3.5-plus",
           provider: "mirror",
-          thinking_level: "low",
+          thinking_level: null,
         },
       }),
       expect.any(Function),
@@ -163,7 +231,7 @@ describe("SpawnAgentDialog", () => {
         model: {
           name: "qwen3.5-plus",
           provider: "model-studio",
-          thinking_level: "low",
+          thinking_level: null,
         },
       },
       expect.any(Function),
@@ -195,9 +263,8 @@ describe("SpawnAgentDialog", () => {
         model: {
           name: "qwen3.5-plus",
           provider: "model-studio",
-          // The form has no thinking control, so this is the application's
-          // default (the level the new-space form starts at).
-          thinking_level: "low",
+          // Default: the server's configured default applies.
+          thinking_level: null,
         },
       },
       expect.any(Function),

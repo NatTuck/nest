@@ -21,9 +21,9 @@ defmodule Nest.Models.CatalogThinkingTest do
   alias Nest.Models.Catalog
 
   # `auto_models` is the scan's accumulator: `{provider, name} => %Model{}`.
-  defp state(auto_models) do
+  defp state(auto_models, static_config \\ %{providers: %{}, models: %{}}) do
     %{
-      static_config: %{providers: %{}, models: %{}},
+      static_config: static_config,
       auto_models: auto_models,
       context_limits: %{},
       scan: nil
@@ -73,6 +73,68 @@ defmodule Nest.Models.CatalogThinkingTest do
 
     assert "adaptive" in by_provider["a"]["thinking_levels"]
     refute "adaptive" in by_provider["b"]["thinking_levels"]
+  end
+
+  describe "default_thinking_effort" do
+    # The resolved default level a form's `default` option displays (#252):
+    # per-model config -> provider default -> global default -> hardcoded
+    # fallback. The payload must always carry a non-nil value.
+    test "falls back to the hardcoded default when config names none" do
+      [model] = build(discovered("m", "p", []))
+
+      assert model["default_thinking_effort"] == DotConfig.default_thinking_effort()
+    end
+
+    test "uses the model's configured thinking_effort first" do
+      model = %Model{
+        name: "m",
+        provider_name: "p",
+        thinking_effort: "high"
+      }
+
+      provider = %Nest.DotConfig.Provider{
+        name: "p",
+        models: [model],
+        default_thinking_effort: "low"
+      }
+
+      static = %{
+        providers: %{"p" => provider},
+        models: %{{"p", "m"} => model},
+        default_thinking_effort: "medium"
+      }
+
+      [entry] = Catalog.build(state(discovered("m", "p", []), static))
+      assert entry["default_thinking_effort"] == "high"
+    end
+
+    test "falls back to the provider default when the model states none" do
+      provider = %Nest.DotConfig.Provider{
+        name: "p",
+        models: [],
+        default_thinking_effort: "low"
+      }
+
+      static = %{
+        providers: %{"p" => provider},
+        models: %{},
+        default_thinking_effort: "medium"
+      }
+
+      [entry] = Catalog.build(state(discovered("m", "p", []), static))
+      assert entry["default_thinking_effort"] == "low"
+    end
+
+    test "falls back to the global default when neither model nor provider states one" do
+      static = %{
+        providers: %{},
+        models: %{},
+        default_thinking_effort: "medium"
+      }
+
+      [entry] = Catalog.build(state(discovered("m", "p", []), static))
+      assert entry["default_thinking_effort"] == "medium"
+    end
   end
 
   test "still emits one entry per {provider, name}, sorted" do

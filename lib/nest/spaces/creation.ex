@@ -136,7 +136,8 @@ defmodule Nest.Spaces.Creation do
                :workspace_path,
                :sandbox_backend,
                :network_access,
-               :context_warnings
+               :context_warnings,
+               :default_max_tool_calls
              ])
            ),
          agent_opts = build_root_agent_opts(user_id, attrs, space, root_vocation_id),
@@ -224,7 +225,8 @@ defmodule Nest.Spaces.Creation do
       # inherits it from the row this call just wrote
       # (`Nest.Persistence.start_attrs/7`).
       created_by_user_id: user_id,
-      shared: Map.get(attrs, :shared, false)
+      shared: Map.get(attrs, :shared, false),
+      max_tool_calls: Map.get(attrs, :max_tool_calls)
     ]
   end
 

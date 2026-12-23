@@ -67,21 +67,21 @@ defmodule Nest.DotConfigJsDefaultsTest do
                ",\n];"
   end
 
-  test "the reasoning-effort default matches the server's" do
-    # Both the new-space form and the spawn dialog send this explicitly, and the
-    # server falls back to the same value. A drift here would mean the UI states
-    # one level while an unconfigured agent runs at another.
-    new_space = File.read!(Path.join(File.cwd!(), "assets/js/utils/newSpaceForm.js"))
+  test "the fallback thinking levels are all in the server's vocabulary" do
+    # The agent forms' reasoning-effort picker falls back to a short list of
+    # common levels when the selected model has no server-reported list. Every
+    # entry in that list must be one the server knows by name, or the picker
+    # would offer a level `Nest.DotConfig.ThinkingEffort.parse/1` treats as free
+    # text (or worse, rejects). The server remains the authority; this only pins
+    # the fallback list to a subset of it.
+    agent_form = File.read!(Path.join(File.cwd!(), "assets/js/utils/agentForm.js"))
 
-    assert new_space =~
-             "export const DEFAULT_THINKING_LEVEL = " <>
-               inspect(DotConfig.default_thinking_effort()) <> ";"
+    assert agent_form =~
+             ~s(export const FALLBACK_THINKING_LEVELS = ["off", "low", "high", "xhigh"];)
 
-    # The spawn dialog has no thinking control, so it names the value inline.
-    spawn = File.read!(Path.join(File.cwd!(), "assets/js/components/SpawnAgentDialog.jsx"))
-
-    assert spawn =~
-             "const DEFAULT_THINKING_LEVEL = " <>
-               inspect(DotConfig.default_thinking_effort()) <> ";"
+    for level <- ["off", "low", "high", "xhigh"] do
+      assert level in DotConfig.thinking_levels(),
+             "#{level} is in the UI's fallback thinking levels but not in the server's vocabulary"
+    end
   end
 end

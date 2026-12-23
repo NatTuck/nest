@@ -119,6 +119,8 @@ defmodule MachineStructureTest do
                  :inbox,
                  :inbox_seq,
                  :machine,
+                 :max_tool_calls,
+                 :max_tool_calls_override,
                  :mode,
                  :pending_notice,
                  :repair,

@@ -13,6 +13,9 @@ defmodule Nest.Agents.Agent.Config do
     * `check_effort_protocol/2` — whether that level can actually be sent over
       the client config's protocol. Public because the compaction summarizer
       builds its own client config and must apply the same rule.
+    * `resolve_max_tool_calls/2` and `effective_max_tool_calls/1` — the
+      effective tool-call cap: agent override, else space default, else the
+      configured `max-tool-iterations`.
     * `configured_context_limit/2`, `configured_max_tool_iterations/0` and the
       `configured_*_thinking_effort/1` readers — the optional per-model,
       per-provider and global values from DotConfig.
@@ -285,10 +288,42 @@ defmodule Nest.Agents.Agent.Config do
   end
 
   @doc """
+  Resolve the effective tool-call cap for an agent: the agent's own
+  `max_tool_calls` override, else the space's `default_max_tool_calls`, else
+  the configured `max-tool-iterations` (`configured_max_tool_iterations/0`).
+
+  A value that is not a positive integer counts as "not stated", so a
+  corrupt or absent value falls through the chain rather than becoming the cap.
+  """
+  @spec resolve_max_tool_calls(term(), term()) :: pos_integer()
+  def resolve_max_tool_calls(agent_value, space_value) do
+    cond do
+      positive_integer?(agent_value) -> agent_value
+      positive_integer?(space_value) -> space_value
+      true -> configured_max_tool_iterations()
+    end
+  end
+
+  defp positive_integer?(value), do: is_integer(value) and value > 0
+
+  @doc """
+  The effective tool-call cap for an agent's start attrs: the agent's
+  `max_tool_calls` override, else the space's `space_default_max_tool_calls`,
+  else the configured value (`resolve_max_tool_calls/2`).
+  """
+  @spec effective_max_tool_calls(map()) :: pos_integer()
+  def effective_max_tool_calls(attrs) do
+    resolve_max_tool_calls(
+      Map.get(attrs, :max_tool_calls),
+      Map.get(attrs, :space_default_max_tool_calls)
+    )
+  end
+
+  @doc """
   Resolve the per-chat tool-call iteration cap. Reads the
   optional top-level `max-tool-iterations` value from
   DotConfig; falls back to `DotConfig.default_max_tool_iterations/0`
-  (25) when unset.
+  (99) when unset.
   """
   @spec configured_max_tool_iterations() :: pos_integer()
   def configured_max_tool_iterations do

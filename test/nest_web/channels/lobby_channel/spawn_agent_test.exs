@@ -92,6 +92,24 @@ defmodule NestWeb.LobbyChannel.SpawnAgentTest do
       assert info_for(space_id, generated).name == generated
     end
 
+    test "a per-agent max_tool_calls override is stored and returned on the row", %{
+      socket: socket,
+      space_id: space_id
+    } do
+      payload = %{"space_id" => space_id, "model" => @model, "max_tool_calls" => 9}
+
+      assert_reply push(socket, "spawn_agent", payload), :ok, %{"name" => name}, 500
+      AgentTestHelpers.ensure_cleanup(name)
+
+      # The row's override, and the resolved effective value the agent runs with
+      # (the override wins over the configured 5).
+      info = info_for(space_id, name)
+      assert info.max_tool_calls == 9
+
+      {:ok, row} = Nest.Persistence.fetch_agent(space_id, name)
+      assert row.max_tool_calls == 9
+    end
+
     test "an explicit vocation and model are honoured", %{socket: socket, space_id: space_id} do
       slug = AgentTestHelpers.vocation_slug_for_test()
 
@@ -373,7 +391,9 @@ defmodule NestWeb.LobbyChannel.SpawnAgentTest do
             %{"space_id" => "not-an-integer"},
             %{"space_id" => space_id, "name" => 42},
             %{"space_id" => space_id, "vocation" => 42},
-            %{"space_id" => space_id, "model" => "qwen3.5-plus"}
+            %{"space_id" => space_id, "model" => "qwen3.5-plus"},
+            %{"space_id" => space_id, "model" => @model, "max_tool_calls" => 0},
+            %{"space_id" => space_id, "model" => @model, "max_tool_calls" => "nine"}
           ] do
         assert_reply push(socket, "spawn_agent", payload),
                      :error,

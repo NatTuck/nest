@@ -201,6 +201,12 @@ defmodule Nest.Agents.Agent.IntrospectionHandler do
     ModelHandler.handle(msg, from, state)
   end
 
+  # Forward `{:edit_agent, _, _}` (the agent edit: model + optional
+  # `max_tool_calls`) to `ModelHandler`.
+  def handle({:edit_agent, _model, _opts} = msg, from, state) do
+    ModelHandler.handle(msg, from, state)
+  end
+
   # Forward `{:edit_agent, _}` (the model edit) to `ModelHandler`.
   def handle({:edit_agent, _model} = msg, from, state) do
     ModelHandler.handle(msg, from, state)
@@ -299,6 +305,11 @@ defmodule Nest.Agents.Agent.IntrospectionHandler do
         current_mode: state.live.mode,
         context_limit: state.llm_metrics.context_limit,
         context_limit_source: state.llm_metrics.context_limit_source,
+        # The tool-call cap (#252): the raw per-agent override (`nil` means
+        # "inherit the space's default") and the effective value the agent runs
+        # with.
+        max_tool_calls: state.live.max_tool_calls_override,
+        max_tool_calls_effective: state.live.max_tool_calls,
         # Sub-agent identity: the integer `agents.id` of the
         # agent that spawned this one (nil for roots), plus
         # the parent's readable name (so the UI's "back to

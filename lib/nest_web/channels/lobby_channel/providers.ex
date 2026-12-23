@@ -74,6 +74,23 @@ defmodule NestWeb.LobbyChannel.Providers do
   def providers, do: elem(providers_and_deleted(), 0)
 
   @doc """
+  The resolved default reasoning-effort level (#252): the configured top-level
+  `default-thinking-effort`, else the hardcoded fallback
+  (`Nest.DotConfig.default_thinking_effort/0`). The lobby's `init` carries it so
+  a form's `default` option displays the actual level that will be sent.
+  """
+  @spec default_thinking_effort() :: Nest.DotConfig.thinking_effort()
+  def default_thinking_effort do
+    case DotConfig.load() do
+      {:ok, config} ->
+        DotConfig.default_thinking_effort(config) || DotConfig.default_thinking_effort()
+
+      _error ->
+        DotConfig.default_thinking_effort()
+    end
+  end
+
+  @doc """
   Persist the provider set (from the GUI payload) to `local.toml`,
   reload the runtime model cache, and broadcast `providers_updated` +
   `models_updated`. Returns `{:reply, :ok, socket}` on success.

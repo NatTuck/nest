@@ -270,7 +270,8 @@ defmodule Nest.Agents.Agent.Turn.Dispatch do
           %SystemPrompt.Identity{
             depth: ctx.depth,
             provider: ctx.client_config.provider,
-            model: ctx.client_config.model
+            model: ctx.client_config.model,
+            max_tool_calls: ctx[:max_tool_calls]
           }
         )
 

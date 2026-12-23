@@ -32,6 +32,8 @@ defmodule NestWeb.AgentChannel.InitPayload do
       "currentMode" => agent.current_mode,
       "contextLimit" => agent.context_limit,
       "contextLimitSource" => source_to_string(agent.context_limit_source),
+      "maxToolCalls" => agent.max_tool_calls,
+      "maxToolCallsEffective" => agent.max_tool_calls_effective,
       "usage" => agent.usage,
       "inbox" => agent.pending_messages,
       "pendingMessageCount" => agent.pending_message_count,

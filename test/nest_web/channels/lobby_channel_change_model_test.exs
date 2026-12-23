@@ -220,6 +220,73 @@ defmodule NestWeb.LobbyChannelChangeModelTest do
       ref = push(socket, "edit_agent", %{"name" => "no-model-field"})
       assert_reply ref, :error, %{"reason" => "invalid_payload"}
     end
+
+    test "carries a per-agent max_tool_calls override and announces it on agent:updated", %{
+      socket: socket
+    } do
+      {:ok, space_id, name} = create_test_agent(socket, "qwen3.5-plus")
+
+      ref =
+        push(socket, "edit_agent", %{
+          "name" => name,
+          "space_id" => space_id,
+          "model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"},
+          "max_tool_calls" => 9
+        })
+
+      assert_reply ref, :ok, %{}, 750
+
+      assert_push "agent:updated",
+                  %{"name" => ^name, "space_id" => ^space_id, "max_tool_calls" => 9},
+                  200
+
+      {:ok, row} = Nest.Persistence.fetch_agent(space_id, name)
+      assert row.max_tool_calls == 9
+    end
+
+    test "clears the max_tool_calls override when it is sent as nil", %{socket: socket} do
+      {:ok, space_id, name} = create_test_agent(socket, "qwen3.5-plus")
+
+      ref =
+        push(socket, "edit_agent", %{
+          "name" => name,
+          "space_id" => space_id,
+          "model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"},
+          "max_tool_calls" => 9
+        })
+
+      assert_reply ref, :ok, %{}, 750
+
+      ref =
+        push(socket, "edit_agent", %{
+          "name" => name,
+          "space_id" => space_id,
+          "model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"},
+          "max_tool_calls" => nil
+        })
+
+      assert_reply ref, :ok, %{}, 750
+
+      {:ok, row} = Nest.Persistence.fetch_agent(space_id, name)
+      assert row.max_tool_calls == nil
+    end
+
+    test "refuses a non-positive max_tool_calls as invalid_payload", %{socket: socket} do
+      {:ok, space_id, name} = create_test_agent(socket, "qwen3.5-plus")
+
+      ref =
+        push(socket, "edit_agent", %{
+          "name" => name,
+          "space_id" => space_id,
+          "model" => %{"name" => "qwen3.5-plus", "provider" => "model-studio"},
+          "max_tool_calls" => 0
+        })
+
+      assert_reply ref, :error, %{"reason" => "invalid_payload"}, 750
+
+      {:ok, row} = Nest.Persistence.fetch_agent(space_id, name)
+      assert row.max_tool_calls == nil
+    end
   end
 
   # Both edit handlers reach `Supervisor.get_agent/2`, so both meet the same

@@ -213,6 +213,8 @@ describe("NewSpacePage", () => {
       blueprints: sampleBlueprints,
       vocations: sampleVocations,
       suggestedName: "clever-raven",
+      defaultThinkingEffort: "low",
+      defaultMaxToolCalls: 25,
     };
     mocks.createSpace.mockReset();
     mocks.suggestSpaceName.mockReset();
@@ -262,8 +264,8 @@ describe("NewSpacePage", () => {
     const select = screen.getByLabelText("Sandbox");
     expect(select).toHaveValue(DEFAULT_SANDBOX_BACKEND);
     // Scoped to this select: "none" is also a reasoning-effort level, and the
-    // thinking control's <datalist> puts its suggestions in the accessibility
-    // tree as options too.
+    // thinking control's <select> puts its options in the accessibility tree
+    // too.
     for (const backend of SANDBOX_BACKENDS) {
       expect(
         within(select).getByRole("option", { name: backend }),
@@ -322,7 +324,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "backup/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -335,7 +337,7 @@ describe("NewSpacePage", () => {
     expect(model).toEqual({
       name: "gpt-4o",
       provider: "backup",
-      thinking_level: "low",
+      thinking_level: null,
     });
   });
 
@@ -348,7 +350,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -416,7 +418,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
 
@@ -458,7 +460,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -476,7 +478,7 @@ describe("NewSpacePage", () => {
     expect(model).toEqual({
       name: "gpt-4o",
       provider: "openai",
-      thinking_level: "low",
+      thinking_level: null,
     });
     expect(vocationId).toBeNull();
     expect(typeof onOk).toBe("function");
@@ -504,7 +506,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -527,7 +529,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "2" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -591,7 +593,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -603,6 +605,64 @@ describe("NewSpacePage", () => {
     expect(mocks.createSpace.mock.calls[0][4].network_access).toBe(false);
   });
 
+  it("sends the chosen thinking level and max tool calls for the root agent", () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText("Space Name"), {
+      target: { value: "Tuned Project" },
+    });
+    fireEvent.change(screen.getByLabelText("Select Blueprint"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "openai/gpt-4o" },
+    });
+    fireEvent.change(screen.getByLabelText("Thinking Level"), {
+      target: { value: "high" },
+    });
+    fireEvent.change(screen.getByLabelText("Max tool calls"), {
+      target: { value: "12" },
+    });
+    fireEvent.change(screen.getByLabelText("Workspace Path"), {
+      target: { value: "/home/nat/proj" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
+
+    const [model, , , , opts] = mocks.createSpace.mock.calls[0];
+    expect(model).toEqual({
+      name: "gpt-4o",
+      provider: "openai",
+      thinking_level: "high",
+    });
+    expect(opts.max_tool_calls).toBe(12);
+  });
+
+  it("blocks submit with an invalid max tool calls value", () => {
+    renderPage();
+
+    fireEvent.change(screen.getByLabelText("Space Name"), {
+      target: { value: "My Project" },
+    });
+    fireEvent.change(screen.getByLabelText("Select Blueprint"), {
+      target: { value: "2" },
+    });
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "openai/gpt-4o" },
+    });
+    fireEvent.change(screen.getByLabelText("Max tool calls"), {
+      target: { value: "0" },
+    });
+    fireEvent.change(screen.getByLabelText("Workspace Path"), {
+      target: { value: "/home/nat/proj" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
+
+    expect(mocks.createSpace).not.toHaveBeenCalled();
+    expect(screen.getByText(/whole number of at least 1/i)).toBeInTheDocument();
+  });
+
   it("navigates to the new space's page on success", () => {
     renderPage();
 
@@ -612,7 +672,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -643,7 +703,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "gpt-4" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -653,7 +713,7 @@ describe("NewSpacePage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create Space" }));
 
     const [model] = mocks.createSpace.mock.calls[0];
-    expect(model).toEqual({ name: "gpt-4", thinking_level: "low" });
+    expect(model).toEqual({ name: "gpt-4", thinking_level: null });
   });
 
   it("shows the server's reason, or a generic message when it sent none", () => {
@@ -665,7 +725,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -694,7 +754,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {
@@ -721,7 +781,7 @@ describe("NewSpacePage", () => {
     fireEvent.change(screen.getByLabelText("Select Blueprint"), {
       target: { value: "1" },
     });
-    fireEvent.change(screen.getByLabelText("Select Model"), {
+    fireEvent.change(screen.getByLabelText("Model"), {
       target: { value: "openai/gpt-4o" },
     });
     fireEvent.change(screen.getByLabelText("Workspace Path"), {

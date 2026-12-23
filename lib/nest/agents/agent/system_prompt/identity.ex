@@ -25,11 +25,17 @@ defmodule Nest.Agents.Agent.SystemPrompt.Identity do
   """
 
   @enforce_keys [:depth, :provider, :model]
-  defstruct [:depth, :provider, :model]
+  defstruct [:depth, :provider, :model, max_tool_calls: nil]
 
   @type t :: %__MODULE__{
           depth: non_neg_integer(),
           provider: String.t() | nil,
-          model: String.t() | nil
+          model: String.t() | nil,
+          # The effective tool-call cap (#252) the prompt's budget sentence
+          # states, or nil for "use the configured value". It is on the identity
+          # rather than a positional argument because the composer re-renders
+          # the prompt at compaction, and that re-render has to state the same
+          # number the start did (prefix cache).
+          max_tool_calls: pos_integer() | nil
         }
 end

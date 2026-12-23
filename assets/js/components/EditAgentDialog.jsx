@@ -1,13 +1,18 @@
 /**
  * EditAgentDialog — modal form for editing an active agent.
  *
- * Replaces the old "Pick a model" picker. Lets the user change the
- * agent's model (with thinking level). A single Save emits one `edit_agent`
- * channel action; Reset reverts the form to the agent's current values.
+ * Replaces the old "Pick a model" picker. Lets the user change the agent's
+ * model (with thinking level) and its max-tool-calls override. A single Save
+ * emits one `edit_agent` channel action; Reset reverts the form to the agent's
+ * current values.
  *
  * There is no working directory here: a workspace is a *space* property
  * (`spaces.workspace_path`), so it is edited on the space, not on one of its
  * agents.
+ *
+ * The agent fields themselves (model, thinking level, max tool calls) are
+ * `AgentFields`, shared with the spawn form and the New Space page so the three
+ * cannot drift apart.
  *
  * Used by:
  *   - ChatPage header chip (always available)
@@ -16,29 +21,37 @@
  * Props:
  *   - `open`      — show/hide the modal.
  *   - `onClose`   — close the modal (Escape / backdrop / X).
- *   - `current`   — `{ name, provider, thinking_level }` — the agent's saved
- *                    values, used to initialize the form and for Reset.
- *   - `onSave`    — `({ model }) => void`, called when the user clicks Save.
+ *   - `current`   — `{ name, provider, thinking_level, max_tool_calls }` — the
+ *                    agent's saved values, used to initialize the form and for
+ *                    Reset.
+ *   - `spaceDefaultMaxToolCalls` — the space's default cap (nullable), shown as
+ *                    the max-tool-calls placeholder and help text.
+ *   - `onSave`    — `({ model, max_tool_calls }) => void`, called on Save.
  */
 
 import { useEffect, useState } from "react";
 import { useStore } from "../store";
-import {
-  DEFAULT_THINKING_LEVEL,
-  resolveThinkingOptions,
-} from "../utils/newSpaceForm";
-import { findModel, modelLabel, modelRef } from "../utils/modelRef";
-import { ThinkingEffortInput } from "./ThinkingEffortInput";
+import { findModel, modelRef } from "../utils/modelRef";
+import { parseMaxToolCalls, validateMaxToolCalls } from "../utils/agentForm";
+import { AgentFields } from "./AgentFields";
 
-export function EditAgentDialog({ open, onClose, current, onSave }) {
+export function EditAgentDialog({
+  open,
+  onClose,
+  current,
+  spaceDefaultMaxToolCalls = null,
+  onSave,
+}) {
   const models = useStore((state) => state.models);
+  const serverDefaultMaxToolCalls = useStore(
+    (state) => state.defaultMaxToolCalls ?? null,
+  );
 
   // The select's value is a model *reference* (`"provider/name"`): the same
   // model name can be served by two providers, and only the pair identifies one.
   const [selectedRef, setSelectedRef] = useState("");
-  const [selectedThinking, setSelectedThinking] = useState(
-    DEFAULT_THINKING_LEVEL,
-  );
+  const [selectedThinking, setSelectedThinking] = useState(null);
+  const [maxToolCalls, setMaxToolCalls] = useState("");
   const [saveError, setSaveError] = useState(null);
 
   // The agent's current values as primitives: `current` is a fresh object on
@@ -46,7 +59,8 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   // below and silently revert a selection the user just made.
   const currentName = current?.name ?? null;
   const currentProvider = current?.provider ?? null;
-  const currentThinking = current?.thinking_level ?? DEFAULT_THINKING_LEVEL;
+  const currentThinking = current?.thinking_level ?? null;
+  const currentMaxToolCalls = current?.max_tool_calls ?? null;
 
   // Initialize the form from the agent's current values whenever the
   // modal opens.
@@ -58,9 +72,20 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
           : "",
       );
       setSelectedThinking(currentThinking);
+      setMaxToolCalls(
+        Number.isInteger(currentMaxToolCalls)
+          ? String(currentMaxToolCalls)
+          : "",
+      );
       setSaveError(null);
     }
-  }, [open, currentName, currentProvider, currentThinking]);
+  }, [
+    open,
+    currentName,
+    currentProvider,
+    currentThinking,
+    currentMaxToolCalls,
+  ]);
 
   if (!open) {
     return null;
@@ -73,9 +98,8 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
   // (a provider plus that same slashed name). Holding the raw ref would leave
   // the select showing nothing while Save still worked.
   const selectValue = selectedModel ? modelRef(selectedModel) : selectedRef;
-  // The server already unioned the baseline list with whatever this model
-  // advertised, so its answer is used as-is (see `resolveThinkingOptions`).
-  const thinkingOptions = resolveThinkingOptions(models, selectValue);
+  const effectiveDefault =
+    spaceDefaultMaxToolCalls ?? serverDefaultMaxToolCalls;
 
   const handleReset = () => {
     setSelectedRef(
@@ -84,6 +108,9 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
         : "",
     );
     setSelectedThinking(currentThinking);
+    setMaxToolCalls(
+      Number.isInteger(currentMaxToolCalls) ? String(currentMaxToolCalls) : "",
+    );
     setSaveError(null);
   };
 
@@ -96,12 +123,18 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
       setSaveError("Please select a model.");
       return;
     }
+    const maxError = validateMaxToolCalls(maxToolCalls);
+    if (maxError) {
+      setSaveError(maxError);
+      return;
+    }
     onSave({
       model: {
         name: selectedModel.name,
         provider: selectedModel.provider ?? null,
         thinking_level: selectedThinking,
       },
+      max_tool_calls: parseMaxToolCalls(maxToolCalls),
     });
   };
 
@@ -149,48 +182,22 @@ export function EditAgentDialog({ open, onClose, current, onSave }) {
         </div>
 
         <div className="px-6 py-4 space-y-4 min-h-0 flex-1 overflow-y-auto">
-          <div>
-            <label
-              htmlFor="edit-model-select"
-              className="block text-sm font-medium text-gray-700 mb-1"
-            >
-              Model
-            </label>
-            <select
-              id="edit-model-select"
-              value={selectValue}
-              onChange={(e) => {
-                setSelectedRef(e.target.value);
-                // Reset the thinking level on a model change so a
-                // stale choice isn't carried over.
-                setSelectedThinking(DEFAULT_THINKING_LEVEL);
-              }}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
-            >
-              <option value="">Choose a model...</option>
-              {models.map((model) => (
-                <option key={modelRef(model)} value={modelRef(model)}>
-                  {modelLabel(model)}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="edit-thinking-select"
-              className="block text-sm font-medium text-gray-700 mb-1"
-            >
-              Thinking Level
-            </label>
-            <ThinkingEffortInput
-              value={selectedThinking}
-              onChange={setSelectedThinking}
-              options={thinkingOptions}
-              label="Thinking Level"
-              inputId="edit-thinking-select"
-            />
-          </div>
+          <AgentFields
+            models={models}
+            modelRef={selectValue}
+            onModelChange={(ref) => {
+              setSelectedRef(ref);
+              // Reset the thinking level on a model change so a stale choice
+              // isn't carried over.
+              setSelectedThinking(null);
+            }}
+            thinking={selectedThinking}
+            onThinkingChange={setSelectedThinking}
+            maxToolCalls={maxToolCalls}
+            onMaxToolCallsChange={setMaxToolCalls}
+            maxToolCallsDefault={effectiveDefault}
+            idPrefix="edit"
+          />
 
           {saveError && (
             <p className="text-sm text-red-600" role="alert">

@@ -390,11 +390,14 @@ defmodule Nest.Agents.Agent do
   @spec set_model(pid(), map()) :: :ok | {:error, term()}
   def set_model(pid, new_model), do: GenServer.call(pid, {:set_model, new_model}, :infinity)
 
-  # Change the agent's model (and thinking level). Handler: `ModelHandler`.
-  # The working directory is not here: it is a space property, so it is edited
-  # on the space.
-  @spec edit_agent(pid(), map()) :: :ok | {:error, term()}
-  def edit_agent(pid, model), do: GenServer.call(pid, {:edit_agent, model}, :infinity)
+  # Change the agent's model (and thinking level), and optionally its
+  # `max_tool_calls` override (`:max_tool_calls` in `opts`: a positive integer,
+  # or nil to clear it and inherit the space's default). Handler:
+  # `ModelHandler`. The working directory is not here: it is a space property,
+  # so it is edited on the space.
+  @spec edit_agent(pid(), map(), keyword()) :: :ok | {:error, term()}
+  def edit_agent(pid, model, opts \\ []),
+    do: GenServer.call(pid, {:edit_agent, model, opts}, :infinity)
 
   @doc """
   Resolve the agent's current effective sandbox caps from its state.

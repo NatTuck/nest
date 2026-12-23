@@ -50,6 +50,16 @@ export function catalogSetters(set) {
       set({ suggestedName: suggestedName || null });
     },
 
+    /** The server's resolved default reasoning-effort level (`init` payload). */
+    setDefaultThinkingEffort: (level) => {
+      set({ defaultThinkingEffort: level ?? null });
+    },
+
+    /** The server's fallback max tool calls (`init` payload). */
+    setDefaultMaxToolCalls: (n) => {
+      set({ defaultMaxToolCalls: Number.isInteger(n) ? n : null });
+    },
+
     setSpaces: (spaces) => {
       set({ spaces: spaces || [] });
     },
@@ -310,15 +320,25 @@ export function catalogSetters(set) {
       }));
     },
 
-    applyAgentModelUpdate: (name, model) => {
+    applyAgentModelUpdate: (name, model, maxToolCalls) => {
       set((state) => {
+        // `maxToolCalls` is `undefined` when the edit did not touch the
+        // override; `null` clears it (inherit).
+        const patch = (row) => {
+          const next = { ...row, model, status: "idle" };
+          if (maxToolCalls !== undefined) {
+            next.max_tool_calls = maxToolCalls;
+            next.maxToolCalls = maxToolCalls;
+          }
+          return next;
+        };
         const newAgents = state.agents.map((a) =>
-          a.name === name ? { ...a, model, status: "idle" } : a,
+          a.name === name ? patch(a) : a,
         );
         const newCache = state.agentsCache[name]
           ? {
               ...state.agentsCache,
-              [name]: { ...state.agentsCache[name], model },
+              [name]: patch(state.agentsCache[name]),
             }
           : state.agentsCache;
         const newBroken = state.brokenAgents.filter((a) => a.name !== name);

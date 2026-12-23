@@ -158,7 +158,7 @@ vi.mock("../components/EditAgentDialog", () => ({
                 provider: "openai",
                 thinking_level: "medium",
               },
-              workspace_path: null,
+              max_tool_calls: 12,
             })
           }
         >
@@ -2404,7 +2404,7 @@ describe("ChatPage model picker (model_missing recovery)", () => {
 
   it("calls editAgent when the user saves", () => {
     mocks.editAgent.mockImplementation(
-      (_name, _spaceId, _model, _onOk, onError) => {
+      (_name, _spaceId, _model, _maxToolCalls, _onOk, onError) => {
         // Simulate the server error reply so the
         // `setChangeModelError` branch runs end-to-end.
         if (onError) onError({ reason: "agent_busy" });
@@ -2427,11 +2427,13 @@ describe("ChatPage model picker (model_missing recovery)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: /pick/i }));
 
-    // No workspace argument: a workspace is the *space's*.
+    // No workspace argument: a workspace is the *space's*. The max tool calls
+    // override rides alongside the model in the same save.
     expect(mocks.editAgent).toHaveBeenCalledWith(
       "test-agent",
       1,
       { name: "gpt-4", provider: "openai", thinking_level: "medium" },
+      12,
       undefined,
       expect.any(Function),
     );
@@ -2449,6 +2451,10 @@ describe("ChatPage model picker (model_missing recovery)", () => {
       { reason: "context_overflow", match: /too full to record/i },
       { reason: "not_found", match: /agent not found/i },
       { reason: "invalid_payload", match: /couldn't read the edit/i },
+      {
+        reason: "invalid_max_tool_calls",
+        match: /max tool calls must be a whole number/i,
+      },
       { reason: "boom", match: /failed to edit agent: boom/i },
       {
         // The call site has to hand `describeEditError` the whole reply, not
@@ -2463,7 +2469,7 @@ describe("ChatPage model picker (model_missing recovery)", () => {
     ];
 
     for (const { match, ...reply } of cases) {
-      mocks.editAgent.mockImplementation((_n, _s, _m, _ok, onError) => {
+      mocks.editAgent.mockImplementation((_n, _s, _m, _max, _ok, onError) => {
         if (onError) onError(reply);
       });
 
