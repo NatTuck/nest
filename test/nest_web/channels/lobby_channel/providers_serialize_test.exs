@@ -114,4 +114,34 @@ defmodule NestWeb.LobbyChannel.ProvidersSerializeTest do
     [model] = typhon["models"]
     assert model["thinking_effort"] == "adaptive"
   end
+
+  describe "default_thinking_effort/0" do
+    test "is the hardcoded fallback when the config names no global default" do
+      # test/data/config.toml sets no top-level `default-thinking-effort`, and
+      # `test/data/local.toml` does not exist, so the resolved default is the
+      # hardcoded fallback. This is what the lobby `init` payload and the model
+      # catalog's per-model `default_thinking_effort` build on (#252).
+      assert Providers.default_thinking_effort() == Nest.DotConfig.default_thinking_effort()
+    end
+
+    test "is the configured global default when the config names one" do
+      Mimic.stub(Nest.DotConfig, :load, fn ->
+        {:ok,
+         %{
+           providers: %{},
+           models: %{},
+           default_thinking_effort: "high",
+           deleted_providers: []
+         }}
+      end)
+
+      assert Providers.default_thinking_effort() == "high"
+    end
+
+    test "falls back to the hardcoded default when the config cannot be loaded" do
+      Mimic.stub(Nest.DotConfig, :load, fn -> {:error, "no config"} end)
+
+      assert Providers.default_thinking_effort() == Nest.DotConfig.default_thinking_effort()
+    end
+  end
 end

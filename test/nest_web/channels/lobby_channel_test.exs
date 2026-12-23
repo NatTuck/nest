@@ -150,6 +150,18 @@ defmodule NestWeb.LobbyChannelTest do
       assert minimax_model["context_limit"] == nil
     end
 
+    test "the init payload carries the server defaults the agent forms display" do
+      # #252: the reasoning-effort picker's "default" option shows the actual
+      # resolved level, and the max-tool-calls field shows the configured
+      # fallback. Both come from the server so the client has no copy to drift.
+      {_socket, payload} = join_lobby()
+
+      # test/data/config.toml sets no top-level default-thinking-effort, so
+      # the resolved default is the hardcoded fallback.
+      assert payload.default_thinking_effort == Nest.DotConfig.default_thinking_effort()
+      assert payload.default_max_tool_calls == 5
+    end
+
     test "the init payload is JSON-serializable" do
       # Connect socket and join lobby
       {_socket, payload} = join_lobby()

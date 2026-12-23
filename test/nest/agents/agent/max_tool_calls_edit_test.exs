@@ -14,6 +14,7 @@ defmodule Nest.Agents.Agent.MaxToolCallsEditTest do
 
   import Mimic
   import Nest.Agents.AgentTestHelpers
+  import Nest.TestSupport.MachineTestHelpers
 
   alias Nest.Agents.Agent
   alias Nest.Agents.Agent.Machine
@@ -188,6 +189,26 @@ defmodule Nest.Agents.Agent.MaxToolCallsEditTest do
   end
 
   describe "turn entry cap" do
+    test "a compaction resume on a held message re-seeds the turn cap from the ctx" do
+      # `resume_with_pending/1`'s held-message arm enters a fresh chat turn; the
+      # compactor's own turn ran on the configured cap (`enter_compaction/4`), so
+      # without `init_turn/2` there the resumed turn would inherit that number
+      # instead of the agent's effective cap (#252).
+      ctx = %{ctx() | max_tool_calls: 7}
+      held = {:user_message, user()}
+
+      m = %{
+        state_at(:committing, ctx: ctx, entry: {:compaction, nil, nil})
+        | pending_user_message: held
+      }
+
+      {:ok, _actions, next} = Machine.Compaction.resume(m)
+
+      assert next.kind == :chat and next.phase == :generating
+      assert next.work.max_iterations == 7
+      assert next.pending_user_message == nil
+    end
+
     test "the turn entry resolves the agent's effective cap, not the configured value" do
       # `Phase.entry_max_iterations/2` is what seeds a turn's `work.max_iterations`
       # from the ctx; a per-agent cap must reach it.
@@ -221,7 +242,7 @@ defmodule Nest.Agents.Agent.MaxToolCallsEditTest do
       # queued text answer ends the turn without any HTTP.
       MockClient.set_response("Done")
       :ok = Agent.chat(pid, "hello")
-      assert_receive {:chat_status, %{status: "idle"}}, 1_000
+      assert_receive {:chat_status, %{status: "idle"}}, 500
       assert %Machine.Work{max_iterations: 7} = Agent.get_work(pid)
     end
   end

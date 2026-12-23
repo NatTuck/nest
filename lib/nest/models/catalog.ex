@@ -85,6 +85,8 @@ defmodule Nest.Models.Catalog do
       DotConfig.default_thinking_effort()
   end
 
+  defp model_effort(nil, _provider_name, _model_name), do: nil
+
   defp model_effort(static_config, provider_name, model_name) do
     case ModelIndex.get(static_config, provider_name, model_name) do
       nil -> nil

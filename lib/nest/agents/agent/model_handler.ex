@@ -255,7 +255,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
     # only owed when one of them moves.
     old_facts = state_facts(state)
 
-    case validate_edit(new_model, state, opts) do
+    case validate_edit(new_model) do
       {:ok, client_config} ->
         persist_and_announce(state, new_model, client_config, opts, old_status, old_facts)
 
@@ -265,7 +265,9 @@ defmodule Nest.Agents.Agent.ModelHandler do
   end
 
   defp persist_and_announce(state, new_model, client_config, opts, old_status, old_facts) do
-    case Persistence.update_agent_model(state.space_id, state.name, new_model) do
+    # One UPDATE for the model and the override (when the edit names it), so a
+    # failing write cannot persist one field and not the other.
+    case Persistence.update_agent_model(state.space_id, state.name, new_model, opts) do
       {:error, reason} ->
         {:reply, {:error, reason}, state}
 
@@ -285,13 +287,11 @@ defmodule Nest.Agents.Agent.ModelHandler do
     facts(state.client_config, state.llm_metrics.context_limit, state.live.max_tool_calls)
   end
 
-  # Validate everything an edit names before anything is written: the model's
-  # client config, then the override persisted if the edit names it.
-  defp validate_edit(new_model, state, opts) do
-    with {:ok, client_config} <- client_config_result(new_model),
-         :ok <- persist_max_tool_calls(state, opts) do
-      {:ok, client_config}
-    end
+  # Validate the model's client config before anything is written. (The
+  # override was already checked by `valid_max_tool_calls_opt?/1` and is
+  # persisted in the same UPDATE as the model.)
+  defp validate_edit(new_model) do
+    client_config_result(new_model)
   end
 
   # A level the protocol cannot express is its own refusal, not a bad model:
@@ -308,16 +308,6 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
       {:error, reason} ->
         {:error, {:invalid_model, reason}}
-    end
-  end
-
-  # Persist the override only when the edit named it — an absent key leaves the
-  # row's value alone (`edit_agent` from an older bundle, and every
-  # `change_model`).
-  defp persist_max_tool_calls(state, opts) do
-    case Keyword.fetch(opts, :max_tool_calls) do
-      :error -> :ok
-      {:ok, value} -> Persistence.update_agent_max_tool_calls(state.space_id, state.name, value)
     end
   end
 

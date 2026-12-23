@@ -105,6 +105,7 @@ defmodule NestWeb.LobbyChannel.SpawnAgentTest do
       # (the override wins over the configured 5).
       info = info_for(space_id, name)
       assert info.max_tool_calls == 9
+      assert info.max_tool_calls_effective == 9
 
       {:ok, row} = Nest.Persistence.fetch_agent(space_id, name)
       assert row.max_tool_calls == 9

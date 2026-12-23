@@ -1,9 +1,11 @@
 defmodule Nest.Agents.Agent.SystemPrompt.Identity do
   @moduledoc """
-  The three facts `Nest.Agents.Agent.SystemPrompt.compose_vocation_config/5`
+  The facts `Nest.Agents.Agent.SystemPrompt.compose_vocation_config/5`
   states about the agent it is writing for: its spawn `depth` (rendered into the
   identity line), its `provider` and its `model` (the model section, which is
-  the only place an agent is told what its own model accepts).
+  the only place an agent is told what its own model accepts), and the
+  effective tool-call cap (`max_tool_calls`, optional — `nil` states the
+  configured value).
 
   They travel as a struct rather than as more positional arguments (#128).
   Both used to arrive as anonymous trailing arguments whose types are `term()`,

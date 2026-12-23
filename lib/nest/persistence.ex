@@ -67,8 +67,8 @@ defmodule Nest.Persistence do
   alias Nest.Vocations
 
   # The space properties an agent's attrs carry (see `put_space_properties/1`).
-  @space_properties [:sandbox_backend, :network_access, :workspace_path, :context_warnings] ++
-                      [:space_default_max_tool_calls]
+  @space_properties ~w(sandbox_backend network_access workspace_path context_warnings
+                       space_default_max_tool_calls)a
 
   @doc """
   Resolve a `vocation_id` to a loaded `Vocations.Vocation`
@@ -630,10 +630,9 @@ defmodule Nest.Persistence do
     |> Repo.one()
   end
 
-  @doc "Update the `model` column on an agent row."
-  defdelegate update_agent_model(space_id, name, model_map), to: Nest.Persistence.AgentAttrs
-
-  defdelegate update_agent_max_tool_calls(space_id, name, value), to: Nest.Persistence.AgentAttrs
+  @doc "Update the `model` column on an agent row (and optionally `max_tool_calls`)."
+  defdelegate update_agent_model(space_id, name, model_map, opts \\ []),
+    to: Nest.Persistence.AgentAttrs
 
   @doc """
   Persist an agent's mode (`Nest.Modes`).

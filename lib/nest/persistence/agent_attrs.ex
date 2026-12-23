@@ -14,17 +14,25 @@ defmodule Nest.Persistence.AgentAttrs do
   alias Nest.Persistence
   alias Nest.Repo
 
-  @spec update_agent_model(integer(), String.t(), map()) :: :ok | {:error, term()}
-  def update_agent_model(space_id, name, model_map) when is_map(model_map) do
+  @doc """
+  Update an agent row's `model` column and, when `opts` names it, its
+  `max_tool_calls` override (#252), in one UPDATE.
+
+  `:max_tool_calls` absent leaves the override alone; `nil` clears it (the
+  agent inherits its space's default); a positive integer sets it (the row's
+  CHECK is the canonical guard). One statement so a failing edit cannot persist
+  one field and not the other.
+  """
+  @spec update_agent_model(integer(), String.t(), map(), keyword()) :: :ok | {:error, term()}
+  def update_agent_model(space_id, name, model_map, opts \\ []) when is_map(model_map) do
     case Persistence.fetch_agent(space_id, name) do
       {:ok, %PersistedAgent{id: agent_id}} ->
+        sets =
+          [model: model_map, updated_at: Persistence.now()] ++
+            max_tool_calls_set(opts)
+
         from(a in PersistedAgent, where: a.id == ^agent_id)
-        |> Repo.update_all(
-          set: [
-            model: model_map,
-            updated_at: Persistence.now()
-          ]
-        )
+        |> Repo.update_all(set: sets)
 
         :ok
 
@@ -33,29 +41,10 @@ defmodule Nest.Persistence.AgentAttrs do
     end
   end
 
-  @doc """
-  Update the `max_tool_calls` column on an agent row. `nil` clears the
-  override, so the agent inherits its space's default; a stated value is a
-  positive integer (the row's CHECK is the canonical guard).
-  """
-  @spec update_agent_max_tool_calls(integer(), String.t(), pos_integer() | nil) ::
-          :ok | {:error, term()}
-  def update_agent_max_tool_calls(space_id, name, value)
-      when is_nil(value) or (is_integer(value) and value > 0) do
-    case Persistence.fetch_agent(space_id, name) do
-      {:ok, %PersistedAgent{id: agent_id}} ->
-        from(a in PersistedAgent, where: a.id == ^agent_id)
-        |> Repo.update_all(
-          set: [
-            max_tool_calls: value,
-            updated_at: Persistence.now()
-          ]
-        )
-
-        :ok
-
-      {:error, :not_found} ->
-        {:error, :not_found}
+  defp max_tool_calls_set(opts) do
+    case Keyword.fetch(opts, :max_tool_calls) do
+      :error -> []
+      {:ok, value} -> [max_tool_calls: value]
     end
   end
 

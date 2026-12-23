@@ -314,12 +314,51 @@ describe("store", () => {
       expect(cache.maxToolCallsEffective).toBe(12);
 
       // A later join that omits them keeps the cached values rather than
-      // dropping them (`chat:status` frames do not carry them).
+      // dropping them.
       useStore.getState().setAgentConnected("agent-1", {
         model: { name: "gpt-4" },
         messageCount: 0,
       });
       expect(useStore.getState().agentsCache["agent-1"].maxToolCalls).toBe(12);
+
+      // An explicit `null` is the server saying the override was cleared —
+      // that must clear the cache too, not keep the stale 12.
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+        maxToolCalls: null,
+        maxToolCallsEffective: 5,
+      });
+      const cleared = useStore.getState().agentsCache["agent-1"];
+      expect(cleared.maxToolCalls).toBeNull();
+      expect(cleared.maxToolCallsEffective).toBe(5);
+    });
+
+    it("applyAgentModelUpdate patches the cache without touching its connection status", () => {
+      useStore.getState().setAgentConnecting("agent-1");
+      useStore.getState().setAgentConnected("agent-1", {
+        model: { name: "gpt-4" },
+        messageCount: 0,
+        maxToolCalls: null,
+      });
+      expect(useStore.getState().agentsCache["agent-1"].status).toBe(
+        "connected",
+      );
+
+      useStore
+        .getState()
+        .applyAgentModelUpdate(
+          "agent-1",
+          { name: "gpt-4o", provider: "openai" },
+          7,
+        );
+
+      const cache = useStore.getState().agentsCache["agent-1"];
+      // The cache's `status` is the channel connection state, not the agent's
+      // status: an edit must not disable the composer or make it evictable.
+      expect(cache.status).toBe("connected");
+      expect(cache.model).toEqual({ name: "gpt-4o", provider: "openai" });
+      expect(cache.maxToolCalls).toBe(7);
     });
 
     it("uses payload model when provided", () => {

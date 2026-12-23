@@ -347,6 +347,24 @@ describe("channels", () => {
       ]);
     });
 
+    it("stores the server defaults for the thinking default and max tool calls", async () => {
+      setNextJoinResult("lobby", {
+        autoInit: {
+          agents: [],
+          models: [],
+          default_thinking_effort: "medium",
+          default_max_tool_calls: 17,
+        },
+      });
+
+      joinLobby();
+
+      await vi.waitFor(() => {
+        assert.strictEqual(useStore.getState().defaultThinkingEffort, "medium");
+      });
+      assert.strictEqual(useStore.getState().defaultMaxToolCalls, 17);
+    });
+
     it("should set store.models when receiving init event", async () => {
       setNextJoinResult("lobby", {
         autoInit: {

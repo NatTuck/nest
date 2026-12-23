@@ -130,6 +130,7 @@ export function ThinkingEffortInput({
       ownNull.current = true;
       onChange(null);
     } else {
+      ownNull.current = false;
       onChange(text);
     }
   };

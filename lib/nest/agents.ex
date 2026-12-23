@@ -34,6 +34,7 @@ defmodule Nest.Agents do
   * `:parent_id` — integer `agents.id` of the spawning agent
   * `:parent_name` — readable name of the spawning agent
   * `:depth` — tree depth (default 0); children get `parent + 1`
+  * `:max_tool_calls` — per-agent tool-call cap override (`nil` = inherit)
 
   The attrs map that reaches `Agent.Init` honours the internal, test-only
   `:context_limit_lookup` key (a `(provider, model) -> {source, limit} | nil`

@@ -86,6 +86,11 @@ defmodule NestWeb.AgentChannelTest do
 
       assert payload["usage"][:context_input_tokens] > 0,
              "expected context_input_tokens > 0 (system prompt estimated size), got #{payload["usage"][:context_input_tokens]}"
+
+      # The per-agent tool-call cap (#252): the override is `null` (inherit)
+      # and the resolved effective cap is the configured 5 from test config.
+      assert payload["maxToolCalls"] == nil
+      assert payload["maxToolCallsEffective"] == 5
     end
 
     test "returns agent_unavailable (not a crash) for non-:not_found errors" do
@@ -294,6 +299,11 @@ defmodule NestWeb.AgentChannelTest do
       # `chat:compaction` broadcast can still reconcile the card.
       assert payload["lastCompactionIndex"] == -1
       assert payload["compactionCount"] == 0
+
+      # The tool-call cap travels too (#252), matching the `init` payload so a
+      # rejoin via `chat:status` refreshes the override and the effective cap.
+      assert payload["maxToolCalls"] == nil
+      assert payload["maxToolCallsEffective"] == 5
     end
   end
 

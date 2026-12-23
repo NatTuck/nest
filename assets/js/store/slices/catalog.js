@@ -324,7 +324,13 @@ export function catalogSetters(set) {
       set((state) => {
         // `maxToolCalls` is `undefined` when the edit did not touch the
         // override; `null` clears it (inherit).
-        const patch = (row) => {
+        //
+        // The sidebar row gets `status: "idle"` (the edit only succeeds on an
+        // idle agent), but the chat cache's own `status` is the *connection*
+        // state (`"connected"` / `"connecting"`), not the agent's — stamping
+        // "idle" on it would disable the composer and mark the live cache
+        // evictable until the next join. So the two are patched separately.
+        const rowPatch = (row) => {
           const next = { ...row, model, status: "idle" };
           if (maxToolCalls !== undefined) {
             next.max_tool_calls = maxToolCalls;
@@ -332,13 +338,20 @@ export function catalogSetters(set) {
           }
           return next;
         };
+        const cachePatch = (cache) => ({
+          ...cache,
+          model,
+          ...(maxToolCalls !== undefined
+            ? { max_tool_calls: maxToolCalls, maxToolCalls }
+            : {}),
+        });
         const newAgents = state.agents.map((a) =>
-          a.name === name ? patch(a) : a,
+          a.name === name ? rowPatch(a) : a,
         );
         const newCache = state.agentsCache[name]
           ? {
               ...state.agentsCache,
-              [name]: patch(state.agentsCache[name]),
+              [name]: cachePatch(state.agentsCache[name]),
             }
           : state.agentsCache;
         const newBroken = state.brokenAgents.filter((a) => a.name !== name);

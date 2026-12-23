@@ -154,6 +154,11 @@ defmodule Nest.Agents.PersistedAgent do
     # fall through to the configured `max-tool-iterations`. A stated value is a
     # positive integer (the DB CHECK is the canonical guard; the changeset
     # surfaces the same rule as a changeset error).
+    #
+    # A spawned child does **not** inherit its parent's override: it is a
+    # per-agent setting, and a child starts from the space default like any
+    # other new agent in the space (unlike `context_warnings`, which is the
+    # space's setting copied through the parent's mounts).
     field :max_tool_calls, :integer
 
     timestamps(type: :utc_datetime_usec)

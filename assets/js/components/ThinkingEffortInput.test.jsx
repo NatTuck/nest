@@ -115,4 +115,51 @@ describe("ThinkingEffortInput", () => {
     expect(screen.queryByLabelText("Thinking Level (other)")).toBeNull();
     expect(screen.getByLabelText("Thinking Level").value).toBe("low");
   });
+
+  it("disables both the select and the Other text field when disabled", () => {
+    setup({ value: 50, disabled: true });
+    expect(screen.getByLabelText("Thinking Level")).toBeDisabled();
+    expect(screen.getByLabelText("Thinking Level (other)")).toBeDisabled();
+  });
+
+  it("closes Other… when the caller remounts the control for a new model", () => {
+    // `AgentFields` keys the control on the selected model reference, so a
+    // model change remounts it. Without the remount, a value that was already
+    // `null` (picked Other… and typed nothing) would not change, so no
+    // value-driven effect could observe the external reset.
+    function Host({ modelRef, value, onValue }) {
+      return (
+        <ThinkingEffortInput
+          key={modelRef}
+          value={value}
+          onChange={onValue}
+          options={OPTIONS}
+          label="Thinking Level"
+        />
+      );
+    }
+
+    function Stateful() {
+      const [modelRef, setModelRef] = useState("a");
+      const [value, setValue] = useState(null);
+      return (
+        <>
+          <button type="button" onClick={() => setModelRef("b")}>
+            switch model
+          </button>
+          <Host modelRef={modelRef} value={value} onValue={setValue} />
+        </>
+      );
+    }
+
+    render(<Stateful />);
+    fireEvent.change(screen.getByLabelText("Thinking Level"), {
+      target: { value: "__other__" },
+    });
+    expect(screen.getByLabelText("Thinking Level (other)")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "switch model" }));
+    expect(screen.queryByLabelText("Thinking Level (other)")).toBeNull();
+    expect(screen.getByLabelText("Thinking Level").value).toBe("");
+  });
 });

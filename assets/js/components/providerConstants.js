@@ -7,7 +7,7 @@ import { nanoid } from "nanoid";
 /**
  * The reasoning-effort vocabulary the provider editor offers, mirroring
  * `Nest.DotConfig.thinking_levels/0`. It is a set of *suggestions*: the editor's
- * control is a free-text input backed by a `<datalist>`, so a provider-specific
+ * control is a `<select>` plus an "Other…" text field, so a provider-specific
  * level (or a number, for a model that takes a numeric range) can still be
  * typed and saved. `test/nest/dot_config_js_defaults_test.exs` pins this list
  * to the server's so the two cannot drift.

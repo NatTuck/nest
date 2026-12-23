@@ -116,6 +116,10 @@ export function AgentFields({
           Thinking Level
         </label>
         <ThinkingEffortInput
+          // A model change is an external reset: remounting closes "Other…"
+          // even when the previous value was already `null` (picked Other and
+          // typed nothing), which no prop-value effect could observe.
+          key={selectedRef}
           value={thinking}
           onChange={onThinkingChange}
           options={thinkingOptions}
