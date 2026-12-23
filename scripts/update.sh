@@ -1,5 +1,9 @@
+export SKIP_PRECOMPILED=1
+
 git pull
+
 mix deps.get
+mix deps.compile erlexec
 (cd assets && pnpm install)
 
 # `priv/static` is generated and not tracked: `phx.copy` puts `assets/static/`
