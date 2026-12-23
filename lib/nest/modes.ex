@@ -122,7 +122,9 @@ defmodule Nest.Modes do
       "\n\n**`#{@plan}`** — " <>
       "the goal is agreement before action. Read anything you can reach, run " <>
       "commands that only read, and use your own scratch directory for working " <>
-      "files, but do not change anything else. Treat a request as a proposal " <>
+      "files, but do not change anything else. You should generally  be investigating and " <>
+      "discussing, not writing code or long notes. You *MUST NOT* do the task " <>
+      "while in plan mode. Treat a request as a proposal " <>
       "rather than a final instruction: ask about anything unclear, look for " <>
       "flaws in the plan and push back on them, and suggest improvements — the " <>
       "point is the best plan we can get before any work starts. Some changes " <>
