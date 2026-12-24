@@ -206,6 +206,10 @@ defmodule Nest.Agents.Agent.Machine.Compaction do
         :http
       )
 
+    # The compactor's own turn is a runtime job, not the agent's chat turn, so
+    # its iteration budget is the configured value rather than the agent's
+    # per-agent cap (#252) — a low cap on an agent must not make its own
+    # compaction unable to run.
     machine = %{
       machine
       | work: %{
@@ -500,8 +504,15 @@ defmodule Nest.Agents.Agent.Machine.Compaction do
         # real settle. Resting here would broadcast a transient idle *and* give
         # the debt up for a turn that is about to carry on. (`entry` rides along
         # because the compaction's own resume may not have cleared it.)
+        #
+        # `init_turn/2` seeds the new chat turn's iteration bookkeeping from the
+        # ctx: the compactor's own turn ran on the configured cap
+        # (`enter_compaction/4`), so without this the resumed chat turn would
+        # inherit that number instead of the agent's effective cap (#252).
         machine =
-          Phase.enter(%{m | entry: entry}, :chat, :generating, :http)
+          %{m | entry: entry}
+          |> Phase.enter(:chat, :generating, :http)
+          |> Phase.init_turn(entry)
           |> Map.put(:pending_user_message, nil)
 
         {:ok, [{:append, user}, :iterate], machine}

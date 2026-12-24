@@ -71,6 +71,7 @@ defmodule Nest.Agents.PersistedAgent do
           created_by_user_id: integer() | nil,
           shared: boolean(),
           archived: boolean(),
+          max_tool_calls: pos_integer() | nil,
           inserted_at: DateTime.t() | nil,
           updated_at: DateTime.t() | nil
         }
@@ -148,6 +149,18 @@ defmodule Nest.Agents.PersistedAgent do
     # change when it next starts.
     field :space_notice_pending, :boolean, default: false
 
+    # The agent's own tool-call cap (#252). `nil` means "inherit the space's
+    # default" (`spaces.default_max_tool_calls`), which itself may be `nil` and
+    # fall through to the configured `max-tool-iterations`. A stated value is a
+    # positive integer (the DB CHECK is the canonical guard; the changeset
+    # surfaces the same rule as a changeset error).
+    #
+    # A spawned child does **not** inherit its parent's override: it is a
+    # per-agent setting, and a child starts from the space default like any
+    # other new agent in the space (unlike `context_warnings`, which is the
+    # space's setting copied through the parent's mounts).
+    field :max_tool_calls, :integer
+
     timestamps(type: :utc_datetime_usec)
   end
 
@@ -186,7 +199,8 @@ defmodule Nest.Agents.PersistedAgent do
       :depth,
       :created_by_user_id,
       :shared,
-      :archived
+      :archived,
+      :max_tool_calls
     ])
     |> validate_required([:name, :space_id, :model])
     # `count: :bytes` — the bound is the filesystem's, not the column's.
@@ -202,6 +216,7 @@ defmodule Nest.Agents.PersistedAgent do
     # surfaces the error as a changeset error instead of
     # letting the DB raise.
     |> validate_number(:depth, greater_than_or_equal_to: 0)
+    |> validate_number(:max_tool_calls, greater_than: 0)
     |> validate_change(:mode, &validate_mode/2)
   end
 

@@ -1,9 +1,10 @@
 /**
  * EditSpaceDialog — modal form for a space's **environment**: the workspace it
  * binds, whether its agents may reach the network, and which sandbox backend
- * runs them — plus two settings that are not the environment: whether the
- * runtime's context-usage notices are on, and the cap on how many non-archived
- * agents the space may hold (`max_agents`).
+ * runs them — plus three settings that are not the environment: whether the
+ * runtime's context-usage notices are on, the cap on how many non-archived
+ * agents the space may hold (`max_agents`), and the default max tool calls for
+ * agents in the space that do not set their own (`default_max_tool_calls`).
  *
  * One dialog for the three environment properties because they are one
  * decision: every agent in the space inherits them, and a save tells the live
@@ -28,8 +29,8 @@
  *   - `open`    — show/hide the modal.
  *   - `onClose` — close the modal (Escape / backdrop / X, and after a save).
  *   - `space`   — the space being edited; its `workspace_path`,
- *                 `network_access`, `sandbox_backend`, `context_warnings` and
- *                 `max_agents` initialize the form.
+ *                 `network_access`, `sandbox_backend`, `context_warnings`,
+ *                 `max_agents` and `default_max_tool_calls` initialize the form.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -65,6 +66,12 @@ export function EditSpaceDialog({ open, onClose, space }) {
   // The cap is a NOT NULL column the payload always carries; a missing one is a
   // bug, so say so rather than silently editing a default the row never had.
   const [maxAgentsMissing, setMaxAgentsMissing] = useState(false);
+  // The per-space default max tool calls (string state; "" = server default).
+  const [defaultMaxToolCalls, setDefaultMaxToolCalls] = useState("");
+  // `undefined` (a row from a server that does not carry the key) is a bug to
+  // surface; `null` is the legitimate "use the server default".
+  const [defaultMaxToolCallsMissing, setDefaultMaxToolCallsMissing] =
+    useState(false);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
   // The plan the server returned instead of saving: `{agents, jobs}`. Non-null
@@ -100,6 +107,17 @@ export function EditSpaceDialog({ open, onClose, space }) {
     } else {
       setMaxAgents(5);
       setMaxAgentsMissing(true);
+    }
+    const rowDefault = row?.default_max_tool_calls;
+    if (rowDefault === undefined) {
+      setDefaultMaxToolCalls("");
+      setDefaultMaxToolCallsMissing(true);
+    } else if (Number.isInteger(rowDefault) && rowDefault > 0) {
+      setDefaultMaxToolCalls(String(rowDefault));
+      setDefaultMaxToolCallsMissing(false);
+    } else {
+      setDefaultMaxToolCalls("");
+      setDefaultMaxToolCallsMissing(false);
     }
     setSaving(false);
     setSaveError(null);
@@ -166,6 +184,15 @@ export function EditSpaceDialog({ open, onClose, space }) {
       return;
     }
 
+    const trimmedMax = String(defaultMaxToolCalls).trim();
+    const parsedMax = trimmedMax === "" ? null : Number(trimmedMax);
+    if (parsedMax !== null && (!Number.isInteger(parsedMax) || parsedMax < 1)) {
+      setSaveError(
+        "Default max tool calls must be a whole number of at least 1.",
+      );
+      return;
+    }
+
     setSaving(true);
     setSaveError(null);
 
@@ -175,6 +202,7 @@ export function EditSpaceDialog({ open, onClose, space }) {
       sandbox_backend: sandboxBackend,
       context_warnings: contextWarnings,
       max_agents: maxAgents,
+      default_max_tool_calls: parsedMax,
     };
 
     // Only the confirmation carries the flag; the first push is the one the
@@ -374,6 +402,39 @@ export function EditSpaceDialog({ open, onClose, space }) {
                     The most non-archived agents this space may hold. New spawns
                     are refused at the limit; existing agents keep running, and
                     lowering it stops nothing.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="edit-space-default-max-tool-calls"
+                  className="block text-sm font-medium text-gray-700 mb-1"
+                >
+                  Default max tool calls
+                </label>
+                <input
+                  id="edit-space-default-max-tool-calls"
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={defaultMaxToolCalls}
+                  onChange={(e) => setDefaultMaxToolCalls(e.target.value)}
+                  placeholder="server default"
+                  disabled={saving}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm disabled:opacity-50"
+                />
+                {defaultMaxToolCallsMissing ? (
+                  <p className="mt-1 text-sm text-red-600" role="alert">
+                    This space's default max tool calls is missing from its
+                    record. Saving will set it to the value above.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-sm text-gray-500">
+                    The default for agents in this space that don't set their
+                    own. Leave blank to use the server default. Running agents
+                    keep the value they started with; each agent picks this up
+                    as it starts.
                   </p>
                 )}
               </div>

@@ -195,26 +195,30 @@ defmodule Nest.Spaces do
           workspace_path: String.t() | nil,
           network_access: boolean(),
           sandbox_backend: String.t(),
-          context_warnings: boolean()
+          context_warnings: boolean(),
+          default_max_tool_calls: pos_integer() | nil
         }
   def environment(space_id) when is_integer(space_id) do
     from(s in Space,
       where: s.id == ^space_id,
-      select: {s.workspace_path, s.sandbox_backend, s.network_access, s.context_warnings}
+      select:
+        {s.workspace_path, s.sandbox_backend, s.network_access, s.context_warnings,
+         s.default_max_tool_calls}
     )
     |> Repo.one()
     |> environment_or_default()
   end
 
   # A missing row takes each reader's own fallback — the same code, so the two agree.
-  defp environment_or_default(nil), do: environment_or_default({nil, nil, nil, nil})
+  defp environment_or_default(nil), do: environment_or_default({nil, nil, nil, nil, nil})
 
-  defp environment_or_default({workspace, backend, network, warnings}) do
+  defp environment_or_default({workspace, backend, network, warnings, default_max_tool_calls}) do
     %{
       workspace_path: workspace,
       sandbox_backend: backend_or_default(backend),
       network_access: network_or_default(network),
-      context_warnings: warnings == true
+      context_warnings: warnings == true,
+      default_max_tool_calls: default_max_tool_calls
     }
   end
 

@@ -6,11 +6,11 @@
  * something an agent asks for, and it is why the control lives on the space's
  * own page.
  *
- * The form is deliberately three fields — name, vocation, model — because the
- * rest of an agent's identity comes from the space it is in (its workspace, its
- * sandbox, its network) and from its vocation (its system prompt and tools).
- * Nothing here invents a default for the *name*: a blank name is left out of the
- * payload, which is what tells the server to generate one.
+ * The agent fields — model, thinking level, max tool calls — are `AgentFields`,
+ * shared with the edit dialog and the New Space page so the three cannot drift
+ * apart. Nothing here invents a default for the *name*: a blank name is left out
+ * of the payload, which is what tells the server to generate one. A blank max
+ * tool calls field means "inherit" and is omitted from the payload.
  *
  * Nothing is added to the store when the push succeeds. The server broadcasts
  * `agent_created` and `channels.js` applies it, so the tree is the server's
@@ -22,17 +22,10 @@ import { useEffect, useState } from "react";
 
 import { spawnAgent } from "../channels";
 import { describeCreateError } from "../utils/chatErrors";
-import { findModel, modelLabel, modelRef } from "../utils/modelRef";
+import { findModel } from "../utils/modelRef";
+import { parseMaxToolCalls, validateMaxToolCalls } from "../utils/agentForm";
+import { AgentFields } from "./AgentFields";
 import { useStore } from "../store";
-
-/**
- * The thinking level sent with a chosen model. The form has no thinking control
- * (#209 asks for three fields), so this is the application's default rather than
- * a choice — the same `"low"` the new-space form starts at. It is named under
- * the model select because it is sent to the model on every spawn, and the UI
- * does not hide what it sends.
- */
-const DEFAULT_THINKING_LEVEL = "low";
 
 /**
  * The reply's own words, for the refusals a spawn can actually receive.
@@ -51,6 +44,8 @@ const SPAWN_REFUSALS = {
     "That agent vocation no longer exists. Pick another one.",
   missing_vocation: () => "No agent vocation is configured on the server.",
   model_required: () => "Choose a model — an agent with none cannot run.",
+  invalid_max_tool_calls: () =>
+    "Max tool calls must be a whole number of at least 1.",
   // The case the server's own comment names: a dialog left open while the
   // space is archived from another tab. The reply carries no message, so
   // without this the operator sees the raw code.
@@ -75,16 +70,22 @@ export function SpawnAgentDialog({
   onClose,
   spaceId,
   blueprint,
+  spaceDefaultMaxToolCalls = null,
   onSpawned,
 }) {
   const vocations = useStore((state) => state.vocations) ?? [];
   const models = useStore((state) => state.models) ?? [];
+  const serverDefaultMaxToolCalls = useStore(
+    (state) => state.defaultMaxToolCalls ?? null,
+  );
 
   const [name, setName] = useState("");
   const [vocation, setVocation] = useState("");
   // The select's value is a model *reference* (`"provider/name"`): the same
   // model name can be served by two providers, and only the pair identifies one.
   const [selectedModel, setSelectedModel] = useState("");
+  const [thinking, setThinking] = useState(null);
+  const [maxToolCalls, setMaxToolCalls] = useState("");
   const [error, setError] = useState(null);
   const [spawning, setSpawning] = useState(false);
 
@@ -97,6 +98,8 @@ export function SpawnAgentDialog({
     setName("");
     setVocation("");
     setSelectedModel("");
+    setThinking(null);
+    setMaxToolCalls("");
     setError(null);
     setSpawning(false);
   }, [open]);
@@ -118,11 +121,20 @@ export function SpawnAgentDialog({
   // `:model_missing`, which is a state to recover from, not a way to spawn — the
   // server refuses the push, and the button says so before it is pressed.
   const chosenModel = findModel(models, selectedModel);
+  const effectiveDefault =
+    spaceDefaultMaxToolCalls ?? serverDefaultMaxToolCalls;
 
   const submit = () => {
     // No double submit: the push is in flight and the reply is what closes the
     // dialog, so a second click would spawn a second agent.
     if (spawning || !chosenModel) return;
+
+    const maxError = validateMaxToolCalls(maxToolCalls);
+    if (maxError) {
+      setError(maxError);
+      return;
+    }
+    const parsedMax = parseMaxToolCalls(maxToolCalls);
 
     const payload = {
       space_id: spaceId,
@@ -132,8 +144,9 @@ export function SpawnAgentDialog({
       model: {
         name: chosenModel.name,
         provider: chosenModel.provider ?? null,
-        thinking_level: DEFAULT_THINKING_LEVEL,
+        thinking_level: thinking,
       },
+      ...(parsedMax !== null ? { max_tool_calls: parsedMax } : {}),
     };
 
     setSpawning(true);
@@ -211,7 +224,8 @@ export function SpawnAgentDialog({
               value={name}
               onChange={(event) => setName(event.target.value)}
               placeholder="Leave blank to generate one"
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
+              disabled={spawning}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm disabled:opacity-50"
             />
           </div>
 
@@ -226,7 +240,8 @@ export function SpawnAgentDialog({
               id="spawn-vocation"
               value={chosenVocation}
               onChange={(event) => setVocation(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
+              disabled={spawning}
+              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm disabled:opacity-50"
             >
               {vocations.length === 0 && (
                 <option value="">No vocations available</option>
@@ -239,41 +254,27 @@ export function SpawnAgentDialog({
             </select>
           </div>
 
-          <div>
-            <label
-              htmlFor="spawn-model"
-              className="block text-sm font-medium text-gray-700 mb-1"
-            >
-              Model
-            </label>
-            <select
-              id="spawn-model"
-              value={selectedModel}
-              onChange={(event) => setSelectedModel(event.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none text-sm"
-            >
-              {/* Required, not a default: an agent with no model starts
-                  blocked, and the server refuses the push. The empty option is
-                  only the placeholder. */}
-              <option value="">Choose a model…</option>
-              {models.map((model) => (
-                <option key={modelRef(model)} value={modelRef(model)}>
-                  {modelLabel(model)}
-                </option>
-              ))}
-            </select>
-            {!chosenModel && (
-              <p className="mt-1 text-xs text-gray-500">
-                A model is required — an agent with none cannot run.
-              </p>
-            )}
-            {/* Shown, not just sent: the level goes to the model on every
-                spawn, and this form has no control for it. */}
-            <p className="mt-1 text-xs text-gray-500">
-              Thinking level: {DEFAULT_THINKING_LEVEL} — this form has no
-              control for it.
+          <AgentFields
+            models={models}
+            modelRef={selectedModel}
+            onModelChange={(ref) => {
+              setSelectedModel(ref);
+              setThinking(null);
+            }}
+            thinking={thinking}
+            onThinkingChange={setThinking}
+            maxToolCalls={maxToolCalls}
+            onMaxToolCallsChange={setMaxToolCalls}
+            maxToolCallsDefault={effectiveDefault}
+            disabled={spawning}
+            idPrefix="spawn"
+          />
+
+          {!chosenModel && (
+            <p className="text-xs text-gray-500">
+              A model is required — an agent with none cannot run.
             </p>
-          </div>
+          )}
 
           {error && (
             <p className="text-sm text-red-600" role="alert">

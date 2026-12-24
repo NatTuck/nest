@@ -34,6 +34,7 @@ defmodule Nest.Agents do
   * `:parent_id` — integer `agents.id` of the spawning agent
   * `:parent_name` — readable name of the spawning agent
   * `:depth` — tree depth (default 0); children get `parent + 1`
+  * `:max_tool_calls` — per-agent tool-call cap override (`nil` = inherit)
 
   The attrs map that reaches `Agent.Init` honours the internal, test-only
   `:context_limit_lookup` key (a `(provider, model) -> {source, limit} | nil`
@@ -75,7 +76,8 @@ defmodule Nest.Agents do
       shared: Keyword.get(opts, :shared, false),
       parent_id: Keyword.get(opts, :parent_id),
       parent_name: Keyword.get(opts, :parent_name),
-      depth: Keyword.get(opts, :depth, 0)
+      depth: Keyword.get(opts, :depth, 0),
+      max_tool_calls: Keyword.get(opts, :max_tool_calls)
     }
   end
 
@@ -213,7 +215,9 @@ defmodule Nest.Agents do
       owed_replies: info.owed_replies,
       last_error: info.last_error,
       retry_attempt: info.retry_attempt,
-      retry_max: info.retry_max
+      retry_max: info.retry_max,
+      max_tool_calls: info.max_tool_calls,
+      max_tool_calls_effective: info.max_tool_calls_effective
     }
 
     {:ok, agent}
@@ -632,15 +636,14 @@ defmodule Nest.Agents do
   end
 
   @doc """
-  Change an agent's model (and thinking level).
-
-  The working directory is *not* here: a workspace is a space property
-  (`spaces.workspace_path`), so it is edited on the space, not on one of its
-  agents.
+  Change an agent's model (and thinking level) and, when `opts` names it
+  `:max_tool_calls`, its tool-call override (`nil` clears it). The working
+  directory is not here: a workspace is a space property
+  (`spaces.workspace_path`), so it is edited on the space, not an agent.
   """
-  @spec edit_agent(integer(), String.t(), map()) :: :ok | {:error, term()}
-  def edit_agent(space_id, name, new_model) when is_map(new_model) do
-    with_agent(space_id, name, &Agent.edit_agent(&1, new_model))
+  @spec edit_agent(integer(), String.t(), map(), keyword()) :: :ok | {:error, term()}
+  def edit_agent(space_id, name, new_model, opts \\ []) when is_map(new_model) do
+    with_agent(space_id, name, &Agent.edit_agent(&1, new_model, opts))
   end
 
   @doc """

@@ -464,6 +464,11 @@ defmodule Nest.Agents.Agent.Turn do
   end
 
   defp max_iterations(%{max_iterations: m}) when is_integer(m) and m > 0, do: m
+
+  defp max_iterations(%{ctx: ctx}) when is_map(ctx) do
+    Map.get(ctx, :max_tool_calls) || Config.configured_max_tool_iterations()
+  end
+
   defp max_iterations(_), do: Config.configured_max_tool_iterations()
 
   @doc """
@@ -489,6 +494,10 @@ defmodule Nest.Agents.Agent.Turn do
       # notice site produces a context-usage notice (issue #176). Compaction, the
       # per-tool-result cap and the usage chip do not read it.
       context_warnings: state.context_warnings,
+      # The effective tool-call cap (#252): agent override -> space default ->
+      # configured value, resolved at start and moved by an agent edit. Read by
+      # the turn entry's `Phase.entry_max_iterations/2`.
+      max_tool_calls: state.live.max_tool_calls,
       messages: Keyword.get(opts, :messages, state.chat_state.messages),
       mounts: mounts,
       mode: mode,

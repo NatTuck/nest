@@ -126,7 +126,8 @@ defmodule Nest.Agents.Visibility do
            shared: shared,
            model: model,
            parent_id: parent_id,
-           depth: depth
+           depth: depth,
+           max_tool_calls: max_tool_calls
          },
          names_by_id
        ) do
@@ -134,6 +135,7 @@ defmodule Nest.Agents.Visibility do
       name: name,
       space_id: sid,
       model: model,
+      max_tool_calls: max_tool_calls,
       parent_id: parent_id,
       parent_name: Map.get(names_by_id, parent_id),
       depth: depth,
@@ -235,7 +237,8 @@ defmodule Nest.Agents.Visibility do
            model: model,
            mode: mode,
            parent_id: parent_id,
-           depth: depth
+           depth: depth,
+           max_tool_calls: max_tool_calls
          },
          names_by_id,
          slugs_by_id
@@ -244,6 +247,7 @@ defmodule Nest.Agents.Visibility do
       name: name,
       space_id: sid,
       model: model,
+      max_tool_calls: max_tool_calls,
       vocation_slug: Map.get(slugs_by_id, vocation_id),
       parent_id: parent_id,
       parent_name: Map.get(names_by_id, parent_id),

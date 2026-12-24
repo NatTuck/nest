@@ -92,6 +92,8 @@ export function agentCacheSetters(set) {
                 status: "connecting",
                 error: null,
                 model: null,
+                maxToolCalls: null,
+                maxToolCallsEffective: null,
                 waitingForResponse: false,
                 contextLimit: null,
                 contextLimitSource: null,
@@ -181,6 +183,19 @@ export function agentCacheSetters(set) {
               agentState: payload.status || "idle",
               error: null,
               model: payload.model || existing?.model || null,
+              // The per-agent max-tool-calls override (`null` = inherit) and
+              // the resolved effective cap, from the agent channel's `init` /
+              // `chat:status` payloads. `!== undefined` rather than `??`:
+              // `null` is the server saying "the override was cleared", which
+              // must not be collapsed into the cached number.
+              maxToolCalls:
+                payload.maxToolCalls !== undefined
+                  ? payload.maxToolCalls
+                  : (existing?.maxToolCalls ?? null),
+              maxToolCallsEffective:
+                payload.maxToolCallsEffective !== undefined
+                  ? payload.maxToolCallsEffective
+                  : (existing?.maxToolCallsEffective ?? null),
               vocation: payload.vocation || existing?.vocation || null,
               modes: payload.modes ?? existing?.modes ?? null,
               defaultMode: payload.defaultMode ?? existing?.defaultMode ?? null,

@@ -43,6 +43,11 @@ export const initialState = {
   // explicit "state unknown", never as an empty cache.
   probeCacheStats: null,
   suggestedName: null,
+  // The server's resolved defaults, from the lobby `init` payload: the
+  // reasoning-effort level the "default" option stands for, and the
+  // max-tool-calls fallback. `null` until the server has answered.
+  defaultThinkingEffort: null,
+  defaultMaxToolCalls: null,
   // The space-wide shell-job list, by space id (#225): every agent's jobs in
   // one space, as the lobby's `init` payload and `space:jobs` frames report
   // them. An entry exists once a read has landed for that space (the init

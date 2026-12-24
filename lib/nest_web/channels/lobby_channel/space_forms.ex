@@ -21,14 +21,43 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
   alias Nest.Agents.SpaceGate
   alias Nest.Spaces
   alias Nest.Spaces.ContextWarnings
+  alias Nest.Spaces.DefaultMaxToolCalls
   alias Nest.Spaces.MaxAgents
   alias NestWeb.ErrorPayload
   alias NestWeb.LobbyChannel
   alias NestWeb.LobbyChannel.AgentErrors
   alias NestWeb.LobbyChannel.Authz
 
+  # The space's default tool-call cap (#252), edited on its own like the context
+  # warnings and the agent cap (it reaches no command). `nil` or a positive
+  # integer; the gate that refuses anything else is
+  # `default_max_tool_calls_param?/1` below.
+  @default_max_tool_calls_key "default_max_tool_calls"
+
   @doc false
   def create_space(payload, socket) do
+    if valid_create_max_tool_calls?(payload) do
+      do_create_space(payload, socket)
+    else
+      {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
+    end
+  end
+
+  # The two optional tool-call caps a create may name (#252): the root agent's
+  # own override and the space's default. Absent or nil is fine; a stated value
+  # must be a positive integer (the changesets would also refuse one, but as a
+  # generic `failed_to_create`).
+  defp valid_create_max_tool_calls?(payload) do
+    Enum.all?(["max_tool_calls", @default_max_tool_calls_key], fn key ->
+      case Map.fetch(payload, key) do
+        :error -> true
+        {:ok, nil} -> true
+        {:ok, value} -> is_integer(value) and value > 0
+      end
+    end)
+  end
+
+  defp do_create_space(payload, socket) do
     user_id = socket.assigns.user_id
     model = LobbyChannel.build_model_map(Map.get(payload, "model") || %{})
     opts = build_create_opts_from_payload(payload, user_id)
@@ -82,6 +111,10 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
       # Space properties, editable later; absent means the column's default.
       network_access: payload["network_access"],
       context_warnings: payload["context_warnings"],
+      # The two optional tool-call caps (#252): the root agent's override and
+      # the space's default. Absent or nil means "no opinion".
+      max_tool_calls: payload["max_tool_calls"],
+      default_max_tool_calls: payload[@default_max_tool_calls_key],
       agent_name: payload["agent_name"],
       shared: payload["shared"] == true
     }
@@ -166,8 +199,9 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
   defp valid_edit_payload?(payload) do
     Enum.all?(["network_access", @context_warnings_key], &boolean_param?(payload, &1)) and
       max_agents_param?(payload) and
+      default_max_tool_calls_param?(payload) and
       Enum.any?(
-        [@context_warnings_key, @max_agents_key | @environment_keys],
+        [@context_warnings_key, @max_agents_key, @default_max_tool_calls_key | @environment_keys],
         &Map.has_key?(payload, &1)
       )
   end
@@ -183,6 +217,15 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
     case Map.fetch(payload, @max_agents_key) do
       {:ok, value} -> is_integer(value) and value > 0
       :error -> true
+    end
+  end
+
+  # Absent, nil (clear the default) or a positive integer.
+  defp default_max_tool_calls_param?(payload) do
+    case Map.fetch(payload, @default_max_tool_calls_key) do
+      :error -> true
+      {:ok, nil} -> true
+      {:ok, value} -> is_integer(value) and value > 0
     end
   end
 
@@ -263,8 +306,9 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
   # The non-environment settings the same dialog saves, each written on its own
   # (no latch, no quiesce). A push that names neither leaves both columns alone.
   defp put_settings(space, payload) do
-    with {:ok, space} <- put_context_warnings(space, payload) do
-      put_max_agents(space, payload)
+    with {:ok, space} <- put_context_warnings(space, payload),
+         {:ok, space} <- put_max_agents(space, payload) do
+      put_default_max_tool_calls(space, payload)
     end
   end
 
@@ -284,6 +328,13 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
     end
   end
 
+  defp put_default_max_tool_calls(space, payload) do
+    case Map.fetch(payload, @default_max_tool_calls_key) do
+      {:ok, value} -> DefaultMaxToolCalls.set(space, value)
+      :error -> {:ok, space}
+    end
+  end
+
   # The reply is the whole space this dialog edits, string-keyed: the environment
   # values an agent's mounts carry, plus the settings the same save wrote.
   defp edit_reply(space) do
@@ -291,6 +342,7 @@ defmodule NestWeb.LobbyChannel.SpaceForms do
     |> Spaces.environment_values()
     |> Map.put(:context_warnings, space.context_warnings)
     |> Map.put(:max_agents, space.max_agents)
+    |> Map.put(:default_max_tool_calls, space.default_max_tool_calls)
     |> wire_values()
   end
 

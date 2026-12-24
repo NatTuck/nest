@@ -25,6 +25,12 @@ function statusExtras(payload) {
   if (payload.currentMode !== undefined) {
     extra.currentMode = payload.currentMode;
   }
+  if (payload.maxToolCalls !== undefined) {
+    extra.maxToolCalls = payload.maxToolCalls;
+  }
+  if (payload.maxToolCallsEffective !== undefined) {
+    extra.maxToolCallsEffective = payload.maxToolCallsEffective;
+  }
   if (payload.usage !== undefined) {
     extra.usage = payload.usage;
   }

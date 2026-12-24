@@ -36,6 +36,7 @@ defmodule NestWeb.LobbyChannel do
   alias Nest.Accounts
   alias Nest.Agents
   alias Nest.Agents.Agent.Broadcasts
+  alias Nest.Agents.Agent.Config, as: AgentConfig
   alias Nest.Agents.SpaceGate
   alias Nest.Blueprints
   alias Nest.Models
@@ -46,6 +47,7 @@ defmodule NestWeb.LobbyChannel do
   alias NestWeb.InviteJSON
   alias NestWeb.LobbyChannel.AgentArchive
   alias NestWeb.LobbyChannel.AgentClone
+  alias NestWeb.LobbyChannel.AgentEdit
   alias NestWeb.LobbyChannel.AgentErrors
   alias NestWeb.LobbyChannel.AgentSpawn
   alias NestWeb.LobbyChannel.Authz
@@ -293,6 +295,14 @@ defmodule NestWeb.LobbyChannel do
       providers: providers,
       deleted_providers: deleted_providers,
       suggested_name: Spaces.suggest_name(),
+      # The resolved default reasoning-effort level (#252): the form's
+      # `default` option shows the actual level this resolves to, and the
+      # server is the authority on it (the configured default, else the
+      # hardcoded fallback).
+      default_thinking_effort: Providers.default_thinking_effort(),
+      # The configured tool-call cap (#252): what a space with no
+      # `default_max_tool_calls` and an agent with no `max_tool_calls` runs with.
+      default_max_tool_calls: AgentConfig.configured_max_tool_iterations(),
       current_user: public_current_user(user),
       invites:
         user.id
@@ -339,14 +349,8 @@ defmodule NestWeb.LobbyChannel do
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, socket}
 
   @impl true
-  def handle_in("edit_agent", %{"model" => mp, "name" => name, "space_id" => sid}, s)
-      when is_map(mp) do
-    case Authz.authorize_owner_or_shared(sid, name, s.assigns.current_user) do
-      {:ok, :owner} -> do_edit_agent(sid, s, name, mp)
-      {:ok, :shared} -> {:reply, {:error, %{"reason" => "shared_read_only"}}, s}
-      {:error, reason} -> {:reply, {:error, ErrorPayload.from_reason(reason)}, s}
-    end
-  end
+  def handle_in("edit_agent", payload, s) when is_map(payload),
+    do: AgentEdit.edit_agent(payload, s)
 
   def handle_in("edit_agent", _payload, s),
     do: {:reply, {:error, %{"reason" => "invalid_payload"}}, s}
@@ -645,6 +649,12 @@ defmodule NestWeb.LobbyChannel do
     )
   end
 
+  @doc false
+  # Public for `AgentEdit`, which announces an agent edit on the space topic
+  # through the same `Broadcasts` call every other site uses.
+  def broadcast_agent_updated(space_id, payload),
+    do: Broadcasts.agent_updated(space_id, payload)
+
   defp do_change_model(space_id, name, model_params, socket) do
     case Agents.change_model(space_id, name, build_model_map(model_params)) do
       :ok ->
@@ -658,22 +668,6 @@ defmodule NestWeb.LobbyChannel do
 
       {:error, reason} ->
         {:reply, AgentErrors.change_model_payload(name, reason), socket}
-    end
-  end
-
-  defp do_edit_agent(space_id, s, name, mp) do
-    case Agents.edit_agent(space_id, name, build_model_map(mp)) do
-      :ok ->
-        Broadcasts.agent_updated(space_id, %{
-          "name" => name,
-          "model" => mp,
-          "space_id" => space_id
-        })
-
-        {:reply, {:ok, %{}}, s}
-
-      {:error, reason} ->
-        {:reply, AgentErrors.edit_payload(name, reason), s}
     end
   end
 

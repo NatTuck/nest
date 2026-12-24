@@ -50,6 +50,37 @@ defmodule Nest.Agents.Agent.ConfigTest do
     assert Agent.Config.configured_max_tool_iterations() == 99
   end
 
+  describe "resolve_max_tool_calls/2" do
+    # The precedence chain (#252): the agent's own override, else the space's
+    # default, else the configured `max-tool-iterations`. A value that is not a
+    # positive integer counts as "not stated" and falls through.
+    setup do
+      Mimic.stub(Nest.DotConfig, :load, fn ->
+        {:ok, %{providers: %{}, models: %{}, max_tool_iterations: 17}}
+      end)
+
+      :ok
+    end
+
+    test "the agent override wins over the space default" do
+      assert Agent.Config.resolve_max_tool_calls(5, 12) == 5
+    end
+
+    test "the space default applies when the agent names none" do
+      assert Agent.Config.resolve_max_tool_calls(nil, 12) == 12
+    end
+
+    test "falls through to the configured value when neither names one" do
+      assert Agent.Config.resolve_max_tool_calls(nil, nil) == 17
+    end
+
+    test "a non-positive or non-integer value counts as not stated" do
+      assert Agent.Config.resolve_max_tool_calls(0, 12) == 12
+      assert Agent.Config.resolve_max_tool_calls(-3, nil) == 17
+      assert Agent.Config.resolve_max_tool_calls("5", 12) == 12
+    end
+  end
+
   describe "resolve_thinking_effort/1" do
     # DotConfig.load returns a config whose DotConfig.Model /
     # DotConfig.Provider structs carry per-model and per-provider

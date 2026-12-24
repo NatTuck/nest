@@ -165,7 +165,7 @@ defmodule Nest.PersistenceAgentsTest do
     end
   end
 
-  describe "update_agent_model/2" do
+  describe "update_agent_model/4" do
     test "replaces the jsonb model column and touches updated_at" do
       attrs = agent_attrs("update-model-#{Elixir.System.unique_integer([:positive])}")
       {:ok, %PersistedAgent{id: agent_id}} = Persistence.insert_agent(attrs)

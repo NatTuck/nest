@@ -36,6 +36,7 @@ const space = {
   sandbox_backend: "bwrap",
   context_warnings: false,
   max_agents: 5,
+  default_max_tool_calls: null,
 };
 
 function setup(overrides = {}) {
@@ -68,6 +69,22 @@ describe("EditSpaceDialog", () => {
     expect(screen.getByLabelText("Sandbox").value).toBe("bwrap");
     expect(screen.getByLabelText("Context warnings").checked).toBe(false);
     expect(screen.getByLabelText("Agent limit").value).toBe("5");
+    expect(screen.getByLabelText("Default max tool calls").value).toBe("");
+  });
+
+  it("initializes the default max tool calls from the space", () => {
+    setup({ space: { ...space, default_max_tool_calls: 12 } });
+    expect(screen.getByLabelText("Default max tool calls").value).toBe("12");
+  });
+
+  it("flags a missing default max tool calls rather than silently editing a default", () => {
+    // `undefined` is a row from a server that does not carry the key — a bug
+    // to surface. `null` is the legitimate "use the server default".
+    setup({ space: { ...space, default_max_tool_calls: undefined } });
+
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /default max tool calls is missing from its record/,
+    );
   });
 
   it("starts the context-warnings toggle off when the space has never set it", () => {
@@ -93,6 +110,9 @@ describe("EditSpaceDialog", () => {
     fireEvent.change(screen.getByLabelText("Agent limit"), {
       target: { value: "12" },
     });
+    fireEvent.change(screen.getByLabelText("Default max tool calls"), {
+      target: { value: "30" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(mocks.editSpace).toHaveBeenCalledWith(
@@ -103,6 +123,7 @@ describe("EditSpaceDialog", () => {
         sandbox_backend: "docker",
         context_warnings: true,
         max_agents: 12,
+        default_max_tool_calls: 30,
       },
       expect.any(Function),
       expect.any(Function),
@@ -159,6 +180,32 @@ describe("EditSpaceDialog", () => {
     expect(mocks.editSpace).not.toHaveBeenCalled();
     expect(screen.getByRole("alert").textContent).toMatch(
       /Please enter a workspace path/,
+    );
+  });
+
+  it("sends null default max tool calls when the field is left blank", () => {
+    mocks.editSpace.mockImplementation((_id, _values, onOk) => onOk({}));
+    setup({ space: { ...space, default_max_tool_calls: 12 } });
+
+    fireEvent.change(screen.getByLabelText("Default max tool calls"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(mocks.editSpace.mock.calls[0][1].default_max_tool_calls).toBeNull();
+  });
+
+  it("blocks a save with a non-positive default max tool calls", () => {
+    setup();
+
+    fireEvent.change(screen.getByLabelText("Default max tool calls"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(mocks.editSpace).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Default max tool calls must be a whole number of at least 1/,
     );
   });
 

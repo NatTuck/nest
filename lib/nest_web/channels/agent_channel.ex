@@ -493,7 +493,12 @@ defmodule NestWeb.AgentChannel do
           # reconnect that missed a `chat:compaction` broadcast can still
           # reconcile the collapsed-history card (see `setAgentConnected`).
           "lastCompactionIndex" => agent.last_compaction_index,
-          "compactionCount" => agent.compaction_count
+          "compactionCount" => agent.compaction_count,
+          # The per-agent tool-call cap (#252): the override (`nil` = inherit)
+          # and the resolved effective value, matching the `init` payload so a
+          # rejoin via `chat:status` refreshes both.
+          "maxToolCalls" => agent.max_tool_calls,
+          "maxToolCallsEffective" => agent.max_tool_calls_effective
         }
 
         {:reply, {:ok, reply}, socket}

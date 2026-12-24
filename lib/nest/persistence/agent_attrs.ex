@@ -3,7 +3,7 @@ defmodule Nest.Persistence.AgentAttrs do
   Agent-row attribute mutators extracted from `Nest.Persistence`
   so the parent module stays under the credo 500-line cap.
 
-  `update_agent_model/3` and `fetch_all_agents/0` are the only
+  `update_agent_model/4` and `fetch_all_agents/0` are the only
   agent-row UPDATEs the runtime path issues outside of
   `insert_agent/1` and the message-write helpers.
   """
@@ -14,22 +14,37 @@ defmodule Nest.Persistence.AgentAttrs do
   alias Nest.Persistence
   alias Nest.Repo
 
-  @spec update_agent_model(integer(), String.t(), map()) :: :ok | {:error, term()}
-  def update_agent_model(space_id, name, model_map) when is_map(model_map) do
+  @doc """
+  Update an agent row's `model` column and, when `opts` names it, its
+  `max_tool_calls` override (#252), in one UPDATE.
+
+  `:max_tool_calls` absent leaves the override alone; `nil` clears it (the
+  agent inherits its space's default); a positive integer sets it (the row's
+  CHECK is the canonical guard). One statement so a failing edit cannot persist
+  one field and not the other.
+  """
+  @spec update_agent_model(integer(), String.t(), map(), keyword()) :: :ok | {:error, term()}
+  def update_agent_model(space_id, name, model_map, opts \\ []) when is_map(model_map) do
     case Persistence.fetch_agent(space_id, name) do
       {:ok, %PersistedAgent{id: agent_id}} ->
+        sets =
+          [model: model_map, updated_at: Persistence.now()] ++
+            max_tool_calls_set(opts)
+
         from(a in PersistedAgent, where: a.id == ^agent_id)
-        |> Repo.update_all(
-          set: [
-            model: model_map,
-            updated_at: Persistence.now()
-          ]
-        )
+        |> Repo.update_all(set: sets)
 
         :ok
 
       {:error, :not_found} ->
         {:error, :not_found}
+    end
+  end
+
+  defp max_tool_calls_set(opts) do
+    case Keyword.fetch(opts, :max_tool_calls) do
+      :error -> []
+      {:ok, value} -> [max_tool_calls: value]
     end
   end
 

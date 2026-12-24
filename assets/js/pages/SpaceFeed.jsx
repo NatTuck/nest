@@ -289,6 +289,7 @@ export function SpaceFeed({ space, blueprint, spaceAgents }) {
         onClose={() => setSpawnOpen(false)}
         spaceId={space.id}
         blueprint={blueprint}
+        spaceDefaultMaxToolCalls={space?.default_max_tool_calls ?? null}
         onSpawned={(name) => setSpawnedName({ name })}
       />
 

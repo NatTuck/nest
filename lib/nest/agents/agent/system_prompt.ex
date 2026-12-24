@@ -187,7 +187,7 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   defp build_suffix(mounts, context_limit_info, name, identity, tools) do
     identity_section(name, identity.depth) <>
       model_section(identity) <>
-      tool_sections(tools, mounts, name) <>
+      tool_sections(tools, mounts, name, identity.max_tool_calls) <>
       context_limit_section(context_limit_info)
   end
 
@@ -204,7 +204,7 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   # sentence is about the endpoint the agent is talking to.
   #
   # Identity, not a tool reference: an agent with no tools still has a model, so
-  # this is not gated on the tool list (unlike `tool_sections/3`).
+  # this is not gated on the tool list (unlike `tool_sections/4`).
   #
   # A model *change* does not rebuild this section — the system message is
   # prefix-cache-visible — so it is announced instead, and the notice states this
@@ -279,15 +279,15 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   # Ordering is load-bearing for the prompt's bytes: the scratch sentence
   # follows the identity line, then the working directory, then the network,
   # then the shared-namespace note (bwrap only), then the tool-call budget.
-  defp tool_sections([], _mounts, _name), do: ""
+  defp tool_sections([], _mounts, _name, _max_tool_calls), do: ""
 
-  defp tool_sections(_tools, mounts, name),
+  defp tool_sections(_tools, mounts, name, max_tool_calls),
     do:
       scratch_section(name, mounts) <>
         workspace_section(Mounts.workspace(mounts)) <>
         network_section(mounts) <>
         namespace_section(mounts) <>
-        tool_call_limit_section()
+        tool_call_limit_section(max_tool_calls)
 
   # Tell the agent its name and spawn depth. Non-clones and
   # clones at/after compaction get this in the system message.
@@ -309,7 +309,7 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   # `/tmp/<agent-name>`. The directory that bind is made from is internal to
   # `Nest.Sandbox` and is never named to the agent.
   #
-  # Emitted only for a tool-capable vocation (see `tool_sections/3`): the
+  # Emitted only for a tool-capable vocation (see `tool_sections/4`): the
   # directory is reached with `file-*` / `shell-cmd`, so a tool-less
   # vocation has no use for it.
   #
@@ -401,7 +401,7 @@ defmodule Nest.Agents.Agent.SystemPrompt do
   # so `ps` sees the whole space's jobs and a process that outlives its call
   # keeps running — facts an agent needs to manage background work honestly.
   #
-  # Gated on the backend *and* (by living in `tool_sections/3`) on having
+  # Gated on the backend *and* (by living in `tool_sections/4`) on having
   # tools: a `none` space has no namespace Nest keeps, a `docker` space's
   # commands share a container rather than this holder, and a tool-less agent
   # has no command to run — any of them would get a dangling reference.
@@ -420,8 +420,14 @@ defmodule Nest.Agents.Agent.SystemPrompt do
 
   defp namespace_section(%Mounts{}), do: ""
 
-  defp tool_call_limit_section do
-    max = Config.configured_max_tool_iterations()
+  # The effective cap (#252) comes from the agent's identity — resolved at start
+  # from the agent override, the space default and the configured value — so a
+  # per-agent cap is stated in the prompt, and a nil falls back to the configured
+  # value. The prompt is composed once and never rebuilt (prefix cache), so a
+  # later edit announces the new number in a notice pair instead
+  # (`Nest.Agents.Agent.ModelHandler`).
+  defp tool_call_limit_section(max_tool_calls) do
+    max = max_tool_calls || Config.configured_max_tool_iterations()
 
     "\n\nTool call budget: You have a maximum of #{max} consecutive tool call rounds per turn.\n"
   end

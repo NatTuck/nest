@@ -262,7 +262,7 @@ defmodule Nest.Agents.Agent.Machine.Phase do
       | work: %{
           work
           | iteration: entry_iteration(entry),
-            max_iterations: entry_max_iterations(entry),
+            max_iterations: entry_max_iterations(entry, work.ctx),
             force_finalize: false,
             # A turn's provider-retry budget is per turn (issue #237).
             retry_attempt: 0
@@ -280,8 +280,13 @@ defmodule Nest.Agents.Agent.Machine.Phase do
   def entry_iteration(_), do: 0
 
   @doc false
-  @spec entry_max_iterations(term()) :: pos_integer()
-  def entry_max_iterations({_tag, _msg, _n, m}) when is_integer(m), do: m
-  def entry_max_iterations({:compact_resume, _n, m}) when is_integer(m), do: m
-  def entry_max_iterations(_), do: Config.configured_max_tool_iterations()
+  @spec entry_max_iterations(term(), map() | nil) :: pos_integer()
+  def entry_max_iterations({_tag, _msg, _n, m}, _ctx) when is_integer(m), do: m
+  def entry_max_iterations({:compact_resume, _n, m}, _ctx) when is_integer(m), do: m
+
+  def entry_max_iterations(_entry, ctx) when is_map(ctx) do
+    Map.get(ctx, :max_tool_calls) || Config.configured_max_tool_iterations()
+  end
+
+  def entry_max_iterations(_entry, _ctx), do: Config.configured_max_tool_iterations()
 end

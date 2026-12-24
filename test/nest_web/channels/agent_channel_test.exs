@@ -10,6 +10,7 @@ defmodule NestWeb.AgentChannelTest do
 
   import Nest.Test.TmpCleanup
 
+  alias Nest.Agents
   alias Nest.Agents.AgentTestHelpers
   alias Nest.Sandbox.Mounts
   alias Nest.Sandbox.ShellJobs
@@ -86,6 +87,11 @@ defmodule NestWeb.AgentChannelTest do
 
       assert payload["usage"][:context_input_tokens] > 0,
              "expected context_input_tokens > 0 (system prompt estimated size), got #{payload["usage"][:context_input_tokens]}"
+
+      # The per-agent tool-call cap (#252): the override is `null` (inherit)
+      # and the resolved effective cap is the configured 5 from test config.
+      assert payload["maxToolCalls"] == nil
+      assert payload["maxToolCallsEffective"] == 5
     end
 
     test "returns agent_unavailable (not a crash) for non-:not_found errors" do
@@ -281,7 +287,7 @@ defmodule NestWeb.AgentChannelTest do
 
   describe "handle_in(chat:status)" do
     test "reply includes currentMode + archive boundary so the client can re-sync after a reconnect",
-         %{socket: socket} do
+         %{socket: socket, space_id: space_id, agent_id: agent_id} do
       ref = push(socket, "chat:status", %{})
       assert_reply ref, :ok, payload
 
@@ -294,6 +300,21 @@ defmodule NestWeb.AgentChannelTest do
       # `chat:compaction` broadcast can still reconcile the card.
       assert payload["lastCompactionIndex"] == -1
       assert payload["compactionCount"] == 0
+
+      # The tool-call cap travels too (#252), matching the `init` payload so a
+      # rejoin via `chat:status` refreshes the override and the effective cap.
+      assert payload["maxToolCalls"] == nil
+      assert payload["maxToolCallsEffective"] == 5
+
+      # After an override is set the reply carries it, and the effective cap
+      # follows the override rather than the configured default.
+      model = %{name: "qwen3.5-plus", provider: "model-studio"}
+      :ok = Agents.edit_agent(space_id, agent_id, model, max_tool_calls: 9)
+
+      ref = push(socket, "chat:status", %{})
+      assert_reply ref, :ok, payload
+      assert payload["maxToolCalls"] == 9
+      assert payload["maxToolCallsEffective"] == 9
     end
   end
 

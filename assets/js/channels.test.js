@@ -51,14 +51,16 @@ import {
 } from "./channels";
 
 describe("editSpace", () => {
-  // The three environment properties plus the two settings the same dialog
-  // carries that are not the environment (`context_warnings`, `max_agents`).
+  // The three environment properties plus the three settings the same dialog
+  // carries that are not the environment (`context_warnings`, `max_agents`,
+  // `default_max_tool_calls`).
   const environment = {
     workspace_path: "/home/nat/ws",
     network_access: false,
     sandbox_backend: "docker",
     context_warnings: true,
     max_agents: 5,
+    default_max_tool_calls: 25,
   };
 
   it("pushes the environment and the non-environment settings, and forwards the reply", async () => {
@@ -343,6 +345,24 @@ describe("channels", () => {
           depth: 0,
         },
       ]);
+    });
+
+    it("stores the server defaults for the thinking default and max tool calls", async () => {
+      setNextJoinResult("lobby", {
+        autoInit: {
+          agents: [],
+          models: [],
+          default_thinking_effort: "medium",
+          default_max_tool_calls: 17,
+        },
+      });
+
+      joinLobby();
+
+      await vi.waitFor(() => {
+        assert.strictEqual(useStore.getState().defaultThinkingEffort, "medium");
+      });
+      assert.strictEqual(useStore.getState().defaultMaxToolCalls, 17);
     });
 
     it("should set store.models when receiving init event", async () => {
@@ -813,6 +833,42 @@ describe("channels", () => {
         const agents = useStore.getState().agents;
         assert.strictEqual(agents[0].model.name, "new-model");
         assert.strictEqual(agents[0].model.provider, "openai");
+      });
+    });
+
+    it("applies a max_tool_calls override from agent:updated, and clears it", async () => {
+      setNextJoinResult("lobby", {
+        autoInit: {
+          agents: [{ name: "agent-1", model: { name: "old-model" } }],
+          models: [],
+          broken_agents: [],
+        },
+      });
+      joinLobby();
+
+      await vi.waitFor(() => {
+        assert.strictEqual(useStore.getState().agents.length, 1);
+      });
+
+      simulateServerEvent("lobby", "agent:updated", {
+        name: "agent-1",
+        model: { name: "new-model", provider: "openai" },
+        max_tool_calls: 12,
+      });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(useStore.getState().agents[0].max_tool_calls, 12);
+      });
+
+      // `null` clears the override (the agent inherits the default again).
+      simulateServerEvent("lobby", "agent:updated", {
+        name: "agent-1",
+        model: { name: "new-model", provider: "openai" },
+        max_tool_calls: null,
+      });
+
+      await vi.waitFor(() => {
+        assert.strictEqual(useStore.getState().agents[0].max_tool_calls, null);
       });
     });
 
@@ -1786,12 +1842,35 @@ describe("channels", () => {
 
       const payload = await pushPromise;
       // No `workspace_path`: a workspace is the *space's*, so the agent edit
-      // neither takes nor sends one.
+      // neither takes nor sends one. `max_tool_calls` is omitted because
+      // `undefined` means "not edited".
       assert.deepStrictEqual(payload, {
         name: "ghost-agent",
         space_id: 1,
         model: { name: "gpt-4", provider: "openai", thinking_level: "high" },
       });
+    });
+
+    it("sends the max tool calls override when given, null to clear it", async () => {
+      const { editAgent } = await import("./channels");
+      setNextJoinResult("lobby", { autoInit: { agents: [], models: [] } });
+      joinLobby();
+      await vi.waitFor(() => true);
+
+      const withOverride = captureNextPush("lobby", "edit_agent");
+      editAgent("ghost-agent", 1, { name: "gpt-4" }, 12, () => {});
+
+      assert.deepStrictEqual(await withOverride, {
+        name: "ghost-agent",
+        space_id: 1,
+        model: { name: "gpt-4", provider: null, thinking_level: null },
+        max_tool_calls: 12,
+      });
+
+      const cleared = captureNextPush("lobby", "edit_agent");
+      editAgent("ghost-agent", 1, { name: "gpt-4" }, null, () => {});
+
+      assert.deepStrictEqual((await cleared).max_tool_calls, null);
     });
 
     it("invokes onError when not connected to lobby", async () => {
@@ -1801,6 +1880,7 @@ describe("channels", () => {
         "ghost-agent",
         1,
         { name: "gpt-4" },
+        undefined,
         () => {},
         (err) => {
           captured = err;
@@ -1824,6 +1904,7 @@ describe("channels", () => {
         "ghost-agent",
         1,
         { name: "gpt-4", provider: "openai" },
+        undefined,
         () => {},
         (err) => {
           captured = err;
@@ -1844,7 +1925,7 @@ describe("channels", () => {
 
       setNextPushResult("lobby", "edit_agent", { ok: {} });
       let okCalled = false;
-      editAgent("ghost-agent", 1, { name: "gpt-4" }, () => {
+      editAgent("ghost-agent", 1, { name: "gpt-4" }, undefined, () => {
         okCalled = true;
       });
 

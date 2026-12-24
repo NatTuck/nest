@@ -20,22 +20,16 @@ import { createSpace, rescanModels, suggestSpaceName } from "../channels";
 import { RescanButton } from "../components/RescanButton";
 import { ScanPendingNotice } from "../components/ScanPendingNotice";
 import { describeCreateError } from "../utils/chatErrors.js";
-import {
-  findModel,
-  modelLabel,
-  modelNameFromRef,
-  modelRef,
-} from "../utils/modelRef";
+import { findModel, modelNameFromRef } from "../utils/modelRef";
 import { vocationRequiresWorkspace } from "../utils/vocationWorkspace";
 import {
   DEFAULT_SANDBOX_BACKEND,
-  DEFAULT_THINKING_LEVEL,
   SANDBOX_BACKENDS,
-  resolveThinkingOptions,
   sandboxBackendHelp,
   validateNewSpaceForm,
 } from "../utils/newSpaceForm";
-import { ThinkingEffortInput } from "../components/ThinkingEffortInput";
+import { parseMaxToolCalls, validateMaxToolCalls } from "../utils/agentForm";
+import { AgentFields } from "../components/AgentFields";
 
 // Re-export so existing imports (`NewSpacePage.test.jsx`) keep working.
 export { validateNewSpaceForm };
@@ -55,9 +49,10 @@ export function NewSpacePage() {
   // A model *reference* (`"provider/name"`), not a bare name: two providers may
   // serve the same name and only the pair identifies the endpoint.
   const [selectedModel, setSelectedModel] = useState("");
-  const [selectedThinking, setSelectedThinking] = useState(
-    DEFAULT_THINKING_LEVEL,
-  );
+  // `null` means "default": the server's configured default applies, and the
+  // control's "default (<level>)" option states which level that is.
+  const [selectedThinking, setSelectedThinking] = useState(null);
+  const [maxToolCalls, setMaxToolCalls] = useState("");
   const [workspacePath, setWorkspacePath] = useState("");
   // Network access is a space property, so it is chosen here and editable later
   // on the space's own page. `null` means "the user has not chosen": the value
@@ -114,7 +109,9 @@ export function NewSpacePage() {
   // form's own `gpt-4` fallback, offered when there are no models at all.
   const modelSelectionLost =
     models.length > 0 && selectedModel !== "" && !selectedModelData;
-  const thinkingOptions = resolveThinkingOptions(models, selectedModel);
+  const serverDefaultMaxToolCalls = useStore(
+    (s) => s.defaultMaxToolCalls ?? null,
+  );
 
   // The server holds the `rescan_models` push open until the scan is
   // genuinely complete (every auto-provider settled, or its deadline
@@ -149,7 +146,8 @@ export function NewSpacePage() {
         workspacePath,
       }) ||
       (modelSelectionLost &&
-        "That model is no longer in the list — choose one.");
+        "That model is no longer in the list — choose one.") ||
+      validateMaxToolCalls(maxToolCalls);
 
     if (validationError) {
       setError(validationError);
@@ -167,6 +165,7 @@ export function NewSpacePage() {
       thinking_level: selectedThinking,
     };
 
+    const parsedMax = parseMaxToolCalls(maxToolCalls);
     createSpace(
       model,
       null,
@@ -189,6 +188,7 @@ export function NewSpacePage() {
         sandbox_backend: sandboxBackend,
         network_access: networkAccess,
         context_warnings: contextWarnings,
+        ...(parsedMax !== null ? { max_tool_calls: parsedMax } : {}),
       },
     );
   };
@@ -268,68 +268,41 @@ export function NewSpacePage() {
           )}
         </div>
 
-        {/* Model selection */}
-        <div className="mb-6">
-          <div className="flex items-end justify-between mb-2 gap-3">
-            <label
-              htmlFor="space-model-select"
-              className="block text-sm font-medium text-gray-700"
-            >
-              Select Model
-            </label>
+        {/* Root agent fields: model, thinking level and max tool calls. Shared
+            with the agent edit and spawn forms (`AgentFields`). */}
+        <AgentFields
+          models={models}
+          modelRef={selectedModel}
+          onModelChange={(ref) => {
+            setSelectedModel(ref);
+            // Reset the thinking level on a model change so a stale choice
+            // isn't carried over.
+            setSelectedThinking(null);
+          }}
+          thinking={selectedThinking}
+          onThinkingChange={setSelectedThinking}
+          maxToolCalls={maxToolCalls}
+          onMaxToolCallsChange={setMaxToolCalls}
+          maxToolCallsDefault={serverDefaultMaxToolCalls}
+          disabled={isCreating}
+          className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all disabled:opacity-50"
+          idPrefix="space"
+          modelOptions={
+            models.length > 0
+              ? undefined
+              : [{ value: "gpt-4", label: "gpt-4 (fallback)" }]
+          }
+          modelLabelAction={
             <RescanButton
               isRescanning={isRescanning}
               isCreating={isCreating}
               onClick={handleRescanModels}
             />
-          </div>
-          <select
-            id="space-model-select"
-            value={selectedModel}
-            onChange={(e) => {
-              setSelectedModel(e.target.value);
-              // Reset the thinking level to the global default on a
-              // model change so a stale choice isn't carried over.
-              setSelectedThinking(DEFAULT_THINKING_LEVEL);
-            }}
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-            disabled={isCreating}
-          >
-            <option value="">Choose a model...</option>
-            {models.length > 0 ? (
-              models.map((model) => (
-                <option key={modelRef(model)} value={modelRef(model)}>
-                  {modelLabel(model)}
-                </option>
-              ))
-            ) : (
-              <option value="gpt-4">gpt-4 (fallback)</option>
-            )}
-          </select>
-          <ScanPendingNotice reply={rescanReply} className="mt-2" />
-        </div>
-
-        {/* Thinking level (for models that support reasoning) */}
-        <div className="mb-6">
-          <label
-            htmlFor="space-thinking-select"
-            className="block text-sm font-medium text-gray-700 mb-2"
-          >
-            Thinking Level
-          </label>
-          <ThinkingEffortInput
-            value={selectedThinking}
-            onChange={setSelectedThinking}
-            options={thinkingOptions}
-            label="Thinking Level"
-            inputId="space-thinking-select"
-            disabled={isCreating}
-            // Matches this page's other fields (`px-4 py-3`, `transition-all`)
-            // rather than the dialog-sized default, so the control is not
-            // visibly smaller than the model select directly above it.
-            className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-          />
-        </div>
+          }
+          modelAfter={
+            <ScanPendingNotice reply={rescanReply} className="mt-2" />
+          }
+        />
         {requiresWorkspace && (
           <div className="mb-6">
             <label

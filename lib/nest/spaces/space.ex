@@ -64,6 +64,17 @@ defmodule Nest.Spaces.Space do
     (`Nest.Spaces.ContextWarnings`) rather than through
     `Nest.Spaces.update_environment/2`.
 
+  ## Max tool calls
+
+  * `default_max_tool_calls` — the tool-call cap a **new** agent in this space
+    starts with (`Nest.Agents.Agent.Config.resolve_max_tool_calls/2`), unless the
+    agent sets its own `max_tool_calls` override. `NULL` means "this space names
+    no default", and resolution falls through to the configured
+    `max-tool-iterations` and then the hardcoded 99. Like `context_warnings` it
+    is not part of the sandbox environment — nothing about it reaches a command —
+    so an edit is written on its own (`Nest.Spaces.DefaultMaxToolCalls`) and
+    stops nothing. A live agent keeps the value it started with.
+
   ## Agent limit
 
   * `max_agents` — the cap on **non-archived** agents this space may hold
@@ -102,6 +113,7 @@ defmodule Nest.Spaces.Space do
              :network_access,
              :context_warnings,
              :max_agents,
+             :default_max_tool_calls,
              :created_by_user_id,
              :archived,
              :inserted_at,
@@ -118,6 +130,7 @@ defmodule Nest.Spaces.Space do
     field :network_access, :boolean, default: true
     field :context_warnings, :boolean, default: false
     field :max_agents, :integer, default: StartGuard.default_max_agents()
+    field :default_max_tool_calls, :integer
     field :created_by_user_id, :integer
 
     # Lifecycle. `archived` soft-hides the space from the main
@@ -165,6 +178,7 @@ defmodule Nest.Spaces.Space do
       :network_access,
       :context_warnings,
       :max_agents,
+      :default_max_tool_calls,
       :created_by_user_id
     ])
     |> validate_required([:name])
@@ -172,6 +186,7 @@ defmodule Nest.Spaces.Space do
     |> validate_required([:slug])
     |> validate_slug()
     |> validate_number(:max_agents, greater_than: 0)
+    |> validate_number(:default_max_tool_calls, greater_than: 0)
     |> unique_constraint(:name)
     |> unique_constraint(:slug)
     |> foreign_key_constraint(:blueprint_id)

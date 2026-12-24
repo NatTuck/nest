@@ -1,9 +1,11 @@
 defmodule Nest.Agents.Agent.SystemPrompt.Identity do
   @moduledoc """
-  The three facts `Nest.Agents.Agent.SystemPrompt.compose_vocation_config/5`
+  The facts `Nest.Agents.Agent.SystemPrompt.compose_vocation_config/5`
   states about the agent it is writing for: its spawn `depth` (rendered into the
   identity line), its `provider` and its `model` (the model section, which is
-  the only place an agent is told what its own model accepts).
+  the only place an agent is told what its own model accepts), and the
+  effective tool-call cap (`max_tool_calls`, optional — `nil` states the
+  configured value).
 
   They travel as a struct rather than as more positional arguments (#128).
   Both used to arrive as anonymous trailing arguments whose types are `term()`,
@@ -25,11 +27,17 @@ defmodule Nest.Agents.Agent.SystemPrompt.Identity do
   """
 
   @enforce_keys [:depth, :provider, :model]
-  defstruct [:depth, :provider, :model]
+  defstruct [:depth, :provider, :model, max_tool_calls: nil]
 
   @type t :: %__MODULE__{
           depth: non_neg_integer(),
           provider: String.t() | nil,
-          model: String.t() | nil
+          model: String.t() | nil,
+          # The effective tool-call cap (#252) the prompt's budget sentence
+          # states, or nil for "use the configured value". It is on the identity
+          # rather than a positional argument because the composer re-renders
+          # the prompt at compaction, and that re-render has to state the same
+          # number the start did (prefix cache).
+          max_tool_calls: pos_integer() | nil
         }
 end

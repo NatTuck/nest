@@ -103,6 +103,8 @@ const SPACE = {
   workspace_path: "/home/nat/ws",
   network_access: true,
   sandbox_backend: "bwrap",
+  // The space's default max-tool-calls override (#252); null = server default.
+  default_max_tool_calls: null,
 };
 
 const FEED = {

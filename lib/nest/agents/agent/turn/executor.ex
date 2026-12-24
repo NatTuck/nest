@@ -603,7 +603,8 @@ defmodule Nest.Agents.Agent.Turn.Executor do
         %SystemPrompt.Identity{
           depth: state.depth,
           provider: state.client_config.provider,
-          model: state.client_config.model
+          model: state.client_config.model,
+          max_tool_calls: state.live.max_tool_calls
         }
       )
 

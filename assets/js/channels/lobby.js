@@ -37,9 +37,8 @@ export function joinLobby(onOk, onError) {
     store.setSpaces(payload.spaces || []);
     store.setArchivedSpaces(payload.archived_spaces || []);
     store.setPausedSpaces(payload.paused_space_ids || []);
-    // The space-wide job lists (#225): one entry per visible space, empty ones
-    // included, so a page load renders what is already running without waiting
-    // for the next change.
+    // Space-wide job lists (#225): empty spaces included so a page load
+    // renders running jobs without waiting for the next change.
     for (const entry of payload.space_jobs || []) {
       if (entry?.space_id != null) {
         store.setSpaceJobs(entry.space_id, entry.jobs ?? []);
@@ -47,6 +46,9 @@ export function joinLobby(onOk, onError) {
     }
     store.setBlueprints(payload.blueprints || []);
     store.setSuggestedName(payload.suggested_name);
+    // Server defaults: the resolved thinking level and max-tool-calls fallback.
+    store.setDefaultThinkingEffort(payload.default_thinking_effort ?? null);
+    store.setDefaultMaxToolCalls(payload.default_max_tool_calls ?? null);
     if (payload.current_user !== undefined) {
       store.setCurrentUser(payload.current_user);
     }
@@ -79,11 +81,9 @@ export function joinLobby(onOk, onError) {
     getStore().addAgent(payload);
   });
 
-  // A stop is carried as the row's status (#73). The frame is emitted by the
-  // agent itself as it dies, so for an archived agent it can arrive *after*
-  // `agent:archived` — `markAgentStopped` only touches rows still in the active
-  // list, which is what makes that ordering harmless instead of a
-  // resurrection.
+  // A stop is the row's status (#73). It is emitted as the agent dies, so for
+  // an archived agent it can arrive after `agent:archived`; `markAgentStopped`
+  // only touches active rows, which makes that ordering harmless.
   lobbyChannel.on("agent:stopped", (payload) => {
     if (payload?.name != null && payload?.space_id != null) {
       getStore().markAgentStopped(payload);
@@ -147,10 +147,9 @@ export function joinLobby(onOk, onError) {
   });
 
   lobbyChannel.on("agent:updated", (payload) => {
-    const store = getStore();
-    if (payload?.name && payload?.model) {
-      store.applyAgentModelUpdate(payload.name, payload.model);
-    }
+    const { name, model, max_tool_calls } = payload ?? {};
+    if (name && model)
+      getStore().applyAgentModelUpdate(name, model, max_tool_calls);
   });
 
   // A space-scoped status frame (#53). Only spaces this client is
@@ -259,6 +258,8 @@ export function createSpace(model, vocationSlug, onOk, onError, opts = {}) {
     payload.context_warnings = opts.context_warnings;
   }
   if (opts.sandbox_backend) payload.sandbox_backend = opts.sandbox_backend;
+  if (Number.isInteger(opts.max_tool_calls))
+    payload.max_tool_calls = opts.max_tool_calls;
   // A workspace is the space's, and `Space.create_changeset/2` requires one, so
   // dropping this field made every create fail with `workspace_required` no
   // matter what the form said.
@@ -323,6 +324,9 @@ export function editSpace(spaceId, values, onOk, onError) {
     context_warnings: values.context_warnings,
     max_agents: values.max_agents,
   };
+  // Absent leaves the column alone; `null` clears it (inherit server default).
+  if (values.default_max_tool_calls !== undefined)
+    payload.default_max_tool_calls = values.default_max_tool_calls;
 
   // The second push of a two-phase edit: the user has seen what the first one
   // would stop and said yes. Absent on the first push, which is what makes the
@@ -566,11 +570,10 @@ export function changeAgentModel(name, spaceId, model, onOk, onError) {
 }
 
 /**
- * Edit an agent's model (and thinking level) via the lobby's `edit_agent`
- * action. The working directory is not here: a workspace is a *space*
- * property, so it is edited on the space.
+ * Edit an agent's model, thinking level and max tool calls via the lobby's
+ * `edit_agent` action. A workspace is a *space* property, edited on the space.
  */
-export function editAgent(name, spaceId, model, onOk, onError) {
+export function editAgent(name, spaceId, model, maxToolCalls, onOk, onError) {
   if (!lobbyChannel) {
     if (onError) onError(new Error("Not connected to lobby"));
     return;
@@ -585,6 +588,8 @@ export function editAgent(name, spaceId, model, onOk, onError) {
       thinking_level: model.thinking_level ?? null,
     },
   };
+  // `undefined` leaves the override alone; `null` clears it (inherit).
+  if (maxToolCalls !== undefined) payload.max_tool_calls = maxToolCalls;
 
   lobbyChannel
     .push("edit_agent", payload)

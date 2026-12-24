@@ -4,7 +4,7 @@ defmodule Nest.Agents.Agent.ChangeModelTest do
   transitions an agent from `:model_missing` back to `:idle`
   via `Agents.change_model/2`.
 
-  The atomicity of `Persistence.update_agent_model/2` is
+  The atomicity of `Persistence.update_agent_model/4` is
   covered separately in `test/nest/persistence_test.exs`.
   """
 
@@ -70,7 +70,7 @@ defmodule Nest.Agents.Agent.ChangeModelTest do
     {:ok, pid} = Supervisor.get_agent(space_id, name)
 
     # Runtime DB writes from the agent pid (`set_model/2`
-    # calls `Persistence.update_agent_model/2`) need
+    # calls `Persistence.update_agent_model/4`) need
     # explicit sandbox access — the supervisor-spawned
     # child doesn't inherit the test pid's `$callers`.
     Sandbox.allow(Repo, self(), pid)

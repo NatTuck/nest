@@ -95,7 +95,12 @@ defmodule Nest.Agents.Agent.Init do
       # and its start path). The default is the column's: off.
       context_warnings: Map.get(attrs, :context_warnings, false),
       chat_state: build_chat_state(initial_messages, next_index, Map.get(attrs, :agent_row_id)),
-      live: build_live_state(mode)
+      live:
+        build_live_state(
+          mode,
+          Config.effective_max_tool_calls(attrs),
+          Map.get(attrs, :max_tool_calls)
+        )
     }
   end
 
@@ -250,7 +255,8 @@ defmodule Nest.Agents.Agent.Init do
         %SystemPrompt.Identity{
           depth: Map.get(attrs, :depth, 0),
           provider: ChatModel.resolve_provider(model),
-          model: ChatModel.model_name(model)
+          model: ChatModel.model_name(model),
+          max_tool_calls: Config.effective_max_tool_calls(attrs)
         }
       )
 
@@ -677,8 +683,12 @@ defmodule Nest.Agents.Agent.Init do
   end
 
   # Per-process state always resets to defaults on init/1.
-  defp build_live_state(mode) do
-    %Nest.Agents.Agent.ChatState.Live{mode: mode}
+  defp build_live_state(mode, max_tool_calls, override) do
+    %Nest.Agents.Agent.ChatState.Live{
+      mode: mode,
+      max_tool_calls: max_tool_calls,
+      max_tool_calls_override: override
+    }
   end
 
   defp create_tmp_space(space_id, agent_name, backend) do

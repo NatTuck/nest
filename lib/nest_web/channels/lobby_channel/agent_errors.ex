@@ -74,6 +74,11 @@ defmodule NestWeb.LobbyChannel.AgentErrors do
       {:invalid_model, _} ->
         {:error, %{"reason" => "invalid_model"}}
 
+      # The per-agent tool-call cap (#252): a client-side validation the server
+      # repeats at the boundary.
+      {:invalid_max_tool_calls, _} ->
+        {:error, %{"reason" => "invalid_max_tool_calls"}}
+
       :context_overflow ->
         {:error, %{"reason" => "context_overflow"}}
 
