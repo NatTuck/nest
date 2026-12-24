@@ -255,7 +255,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
     # only owed when one of them moves.
     old_facts = state_facts(state)
 
-    case validate_edit(new_model) do
+    case client_config_result(new_model) do
       {:ok, client_config} ->
         persist_and_announce(state, new_model, client_config, opts, old_status, old_facts)
 
@@ -285,13 +285,6 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
   defp state_facts(state) do
     facts(state.client_config, state.llm_metrics.context_limit, state.live.max_tool_calls)
-  end
-
-  # Validate the model's client config before anything is written. (The
-  # override was already checked by `valid_max_tool_calls_opt?/1` and is
-  # persisted in the same UPDATE as the model.)
-  defp validate_edit(new_model) do
-    client_config_result(new_model)
   end
 
   # A level the protocol cannot express is its own refusal, not a bad model:

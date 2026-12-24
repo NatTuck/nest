@@ -636,11 +636,10 @@ defmodule Nest.Agents do
   end
 
   @doc """
-  Change an agent's model (and thinking level).
-
-  The working directory is *not* here: a workspace is a space property
-  (`spaces.workspace_path`), so it is edited on the space, not on one of its
-  agents.
+  Change an agent's model (and thinking level) and, when `opts` names it
+  `:max_tool_calls`, its tool-call override (`nil` clears it). The working
+  directory is not here: a workspace is a space property
+  (`spaces.workspace_path`), so it is edited on the space, not an agent.
   """
   @spec edit_agent(integer(), String.t(), map(), keyword()) :: :ok | {:error, term()}
   def edit_agent(space_id, name, new_model, opts \\ []) when is_map(new_model) do

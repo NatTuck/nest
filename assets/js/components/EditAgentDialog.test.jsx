@@ -250,6 +250,23 @@ describe("EditAgentDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("closes an empty Other… input when the model changes", () => {
+    // Picking Other… and typing nothing leaves the value at `null`; changing
+    // the model must still reset the control so the stale text field does not
+    // stay open over the new model's levels.
+    setup();
+    fireEvent.change(screen.getByLabelText("Thinking Level"), {
+      target: { value: "__other__" },
+    });
+    expect(screen.getByLabelText("Thinking Level (other)")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: "anthropic-provider/claude-3-opus" },
+    });
+    expect(screen.queryByLabelText("Thinking Level (other)")).toBeNull();
+    expect(screen.getByLabelText("Thinking Level").value).toBe("");
+  });
+
   it("shows Other… prefilled for a value not in the list", () => {
     // A saved numeric or free-text level must not be silently rewritten to a
     // listed level when the dialog opens and is saved unchanged.

@@ -3,7 +3,7 @@ defmodule Nest.Persistence.AgentAttrs do
   Agent-row attribute mutators extracted from `Nest.Persistence`
   so the parent module stays under the credo 500-line cap.
 
-  `update_agent_model/3` and `fetch_all_agents/0` are the only
+  `update_agent_model/4` and `fetch_all_agents/0` are the only
   agent-row UPDATEs the runtime path issues outside of
   `insert_agent/1` and the message-write helpers.
   """
