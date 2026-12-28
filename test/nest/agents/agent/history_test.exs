@@ -189,17 +189,18 @@ defmodule Nest.Agents.Agent.HistoryTest do
              }
 
       # The match is case-insensitive.
-      {insensitive, _log} = run(space_id, name, %{"search" => "REPLY"})
+      {insensitive, _log} = run(space_id, name, %{"search" => "REPORT IS READY"})
 
       assert %ToolResult{is_error: false, content: content} = insensitive
-      assert %{"matches" => [%{"index" => 2, "role" => "assistant"}]} = Jason.decode!(content)
+      assert %{"matches" => [%{"index" => 4, "role" => "assistant"}]} = Jason.decode!(content)
 
-      # Several matches come back in index order.
+      # Several matches come back in index order. The system prompt mentions
+      # "questions" too, so index 0 is in the list as well as the two user rows.
       {many, _log} = run(space_id, name, %{"search" => "question"})
 
       assert %ToolResult{is_error: false, content: content} = many
       assert %{"matches" => matches} = Jason.decode!(content)
-      assert Enum.map(matches, & &1["index"]) == [1, 3]
+      assert Enum.map(matches, & &1["index"]) == [0, 1, 3]
 
       # No match is an empty list, not an error: "nothing matched" is an answer.
       {none, _log} = run(space_id, name, %{"search" => "zzz-not-there"})

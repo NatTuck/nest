@@ -63,8 +63,11 @@ defmodule Nest.Tools.ShellCmdTool do
       "0644; set your own `umask` in the command to change that. A command " <>
       "runs under a wall-clock " <>
       "limit of `timeout` seconds (default #{default_timeout_seconds()}): one " <>
-      "that outlives it is killed and its output so far is returned. The " <>
-      "limit does not apply to `background: true`. Every call is a shell job " <>
+      "that outlives it is killed and its output so far is returned. " <>
+      "**Leave `timeout` unset unless you have a concrete reason to expect the " <>
+      "command to take longer than that default** — the default is the " <>
+      "intended usage. The limit does not apply to `background: true`. Every " <>
+      "call is a shell job " <>
       "while it runs, so it is listed by `shell-list` and `shell-kill` can stop " <>
       "it; `background: true` returns a job id instead of waiting, and the job " <>
       "outlives the call. A pipe is allowed only for a foreground call whose " <>
@@ -93,9 +96,15 @@ defmodule Nest.Tools.ShellCmdTool do
     %{
       "type" => "integer",
       "description" =>
-        "Wall-clock limit in seconds on how long the command may run " <>
-          "before it is killed and the call returns its output so far " <>
-          "(default #{default_timeout_seconds()}). This one is in seconds; " <>
+        "Omit this unless you have a concrete reason to expect the command " <>
+          "to take longer than the default #{default_timeout_seconds()} " <>
+          "seconds — the default is the intended usage. Do not pass a timeout " <>
+          "as a safety margin: raising it above " <>
+          "#{div(ShellPipes.long_command_ms(), 1000)} seconds forbids pipes " <>
+          "(`|`) in the command. When set, it is a wall-clock limit in seconds " <>
+          "on how long the command may run " <>
+          "before it is killed and the call returns its output so far. This " <>
+          "one is in seconds; " <>
           "the `timeout` of agents-wait and agents-batch is in milliseconds. " <>
           "The deadline is fixed when the command starts, so a command " <>
           "that keeps writing output cannot extend it. There is no upper " <>

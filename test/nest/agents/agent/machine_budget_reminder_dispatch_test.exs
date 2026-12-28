@@ -1,0 +1,48 @@
+defmodule Nest.Agents.Agent.Machine.BudgetReminderDispatchTest do
+  @moduledoc """
+  The iteration-budget reminder is only computed once a turn has actually spent
+  a tool round.
+
+  On a turn's first request (`iteration == 0`) a small cap (1 or 2) would
+  otherwise announce "Last tool call round" before the model has called
+  anything — and a model reading the `Tool limit?` attention pair can echo it
+  instead of answering the user. With the gate, a cap of 1 never warns (the
+  model gets the forced-final request after its one round), a cap of 2 warns
+  before round 2, and a cap of 5 warns after three rounds.
+  """
+
+  use ExUnit.Case, async: true
+
+  import Nest.TestSupport.MachineTestHelpers
+
+  alias Nest.Agents.Agent.Machine
+
+  # `:iterate` from a chat turn's generating phase reaches `do_dispatch_http`,
+  # which is the one site that computes the reminder.
+  defp dispatch(max_iterations, iteration) do
+    base = state_at(:generating)
+
+    m = %{base | work: %{base.work | max_iterations: max_iterations, iteration: iteration}}
+
+    {:ok, actions, next} = Machine.step(m, :iterate)
+    assert Enum.any?(actions, &match?({:spawn_http, _}, &1))
+    next
+  end
+
+  test "a cap of 1 never warns: the first request has spent no round and the forced final has none left" do
+    assert dispatch(1, 0).work.pending_notice == nil
+    assert dispatch(1, 1).work.pending_notice == nil
+  end
+
+  test "a cap of 2 warns before the second round, not before the first" do
+    assert dispatch(2, 0).work.pending_notice == nil
+    assert dispatch(2, 1).work.pending_notice =~ "Last tool call round"
+  end
+
+  test "a cap of 5 warns with 2 rounds remaining after three rounds" do
+    assert dispatch(5, 0).work.pending_notice == nil
+    assert dispatch(5, 2).work.pending_notice == nil
+    assert dispatch(5, 3).work.pending_notice =~ "2 tool call rounds remaining"
+    assert dispatch(5, 4).work.pending_notice =~ "Last tool call round"
+  end
+end

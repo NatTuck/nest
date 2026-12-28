@@ -55,6 +55,7 @@ import {
   toolCallsFromParts,
   toolResultsFromParts,
   mediaFromParts,
+  isSyntheticAssistant,
 } from "../utils/messageParts.js";
 
 function Message({ message, agentName, onClone }) {
@@ -215,7 +216,8 @@ function Message({ message, agentName, onClone }) {
           expectsResponseLog={
             message.role === "assistant" &&
             !message.metadata?.error &&
-            !message.metadata?.stopped_by_user
+            !message.metadata?.stopped_by_user &&
+            !isSyntheticAssistant(message)
           }
         />
         {/* Actions row. The copy control lives at the bottom of the

@@ -68,7 +68,7 @@ defmodule Nest.Agents.Agent.LoadBridgeTest do
                ack
 
       assert ack_text =~ "will not wait"
-      assert metadata == %{"backgrounded_lost_ids" => ["call_1"]}
+      assert metadata == %{"backgrounded_lost_ids" => ["call_1"], "synthetic" => true}
 
       # The record names the ids it voids, so re-classifying the healed tail
       # finds nothing left to record — `Init.LoadHeal.refresh/1` re-classifies

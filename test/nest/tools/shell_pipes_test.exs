@@ -79,6 +79,11 @@ defmodule Nest.Tools.ShellPipesTest do
     assert message =~ "/tmp/<your-name>/build.log"
     assert message =~ "background: true"
     assert message =~ "timeout: 30"
+    # The common mistake — passing a timeout as a safety margin on a quick
+    # command — gets its own way out: drop the argument and the 10-second
+    # default is under the bound.
+    assert message =~ "drop the `timeout` argument"
+    assert message =~ "the default (10 seconds)"
   end
 
   test "rejects a non-binary command with the same shape as the timeout error" do

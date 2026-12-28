@@ -55,6 +55,7 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
 
   alias Nest.Agents.Agent.Turn.ContextReminder
   alias Nest.Messages.Assistant
+  alias Nest.Messages.Message
   alias Nest.Messages.MessageList
   alias Nest.Messages.Part
 
@@ -206,24 +207,27 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
     end
   end
 
-  defp build_attention_assistant(text, metadata \\ nil) do
+  # The framing assistant rows (the attention line and every acknowledgement)
+  # are the runtime's words, not a model response: they carry the synthetic
+  # marker so the UI does not report a missing API response log for them.
+  defp build_attention_assistant(text) do
     {:assistant,
      %Assistant{
        index: nil,
        timestamp: DateTime.utc_now(),
        parts: [%Part.Text{text: text}],
-       metadata: metadata,
+       metadata: Message.synthetic_metadata(),
        api_logs: []
      }}
   end
 
-  defp build_single_assistant(text, metadata \\ nil) do
+  defp build_single_assistant(text) do
     {:assistant,
      %Assistant{
        index: nil,
        timestamp: DateTime.utc_now(),
        parts: [%Part.Text{text: text}],
-       metadata: metadata,
+       metadata: Message.synthetic_metadata(),
        api_logs: []
      }}
   end

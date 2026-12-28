@@ -18,6 +18,7 @@ defmodule Nest.Agents.Agent.NoticePairInjectorTest do
 
   alias Nest.Agents.Agent.NoticePairInjector
   alias Nest.Messages.Assistant
+  alias Nest.Messages.Message
   alias Nest.Messages.Part
   alias Nest.Messages.Tool
   alias Nest.Messages.User
@@ -62,6 +63,35 @@ defmodule Nest.Agents.Agent.NoticePairInjectorTest do
                NoticePairInjector.build_pair([user(0)], spec, :user_agent)
 
       assert {:assistant, %Assistant{parts: [%Part.Text{text: "Okay, noted."}]}} = ack
+    end
+  end
+
+  describe "synthetic metadata" do
+    test "the attention and acknowledgement rows are marked synthetic in both directions" do
+      # Neither row is a model response: they have no API log by construction,
+      # so the runtime marks them and the UI skips the missing-log indicator.
+      for {direction, tail} <- [{:agent_user, []}, {:user_agent, [user(0)]}] do
+        assert {:ok, rows} = NoticePairInjector.build_pair(tail, spec(), direction)
+
+        assistant_rows =
+          Enum.filter(rows, fn row -> match?({:assistant, %Assistant{}}, row) end)
+
+        assert assistant_rows != []
+
+        for {:assistant, %Assistant{metadata: metadata}} <- assistant_rows do
+          assert Message.synthetic?(metadata), "#{inspect(direction)} row is not marked synthetic"
+        end
+      end
+
+      assert [
+               {:assistant, %Assistant{metadata: bridge_meta}},
+               _notice,
+               {:assistant, %Assistant{metadata: ack_meta}}
+             ] =
+               NoticePairInjector.notice_record([user(0)], "Notice.", "Ack.", "act")
+
+      assert Message.synthetic?(bridge_meta)
+      assert Message.synthetic?(ack_meta)
     end
   end
 

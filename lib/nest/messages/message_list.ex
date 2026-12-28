@@ -8,6 +8,7 @@ defmodule Nest.Messages.MessageList do
   alias Nest.LLM.Client
   alias Nest.Messages.Assistant
   alias Nest.Messages.Header
+  alias Nest.Messages.Message
   alias Nest.Messages.Part
   alias Nest.Messages.Tool
   alias Nest.Messages.ToolCall
@@ -71,6 +72,7 @@ defmodule Nest.Messages.MessageList do
        %Assistant{
          index: next_index,
          parts: [%Part.ToolUse{id: clone_id, name: "agents-spawn", arguments: %{}}],
+         metadata: Message.synthetic_metadata(),
          api_logs: []
        }}
 
@@ -145,6 +147,7 @@ defmodule Nest.Messages.MessageList do
                "#{depth}. What is my task?"
          }
        ],
+       metadata: Message.synthetic_metadata(),
        api_logs: []
      }}
   end
@@ -313,6 +316,7 @@ defmodule Nest.Messages.MessageList do
                "I'll continue from here."
          }
        ],
+       metadata: Message.synthetic_metadata(),
        api_logs: []
      }}
   end
@@ -370,7 +374,12 @@ defmodule Nest.Messages.MessageList do
   end
 
   defp build_idle_bridge_ack(text) do
-    {:assistant, %Assistant{parts: [%Part.Text{text: text}], api_logs: []}}
+    {:assistant,
+     %Assistant{
+       parts: [%Part.Text{text: text}],
+       metadata: Message.synthetic_metadata(),
+       api_logs: []
+     }}
   end
 
   @doc """

@@ -23,7 +23,9 @@ defmodule Nest.Tools.ShellPipes do
   10 seconds) sits *under* the pipe bound on purpose: a quick command pipes
   with no ceremony, and a command that may run long must say so with an
   explicit `timeout` — which is exactly the declaration this rule refuses a
-  pipe on. A long command never inherits its bound by omission.
+  pipe on. A long command never inherits its bound by omission. The default is
+  the intended usage; passing a `timeout` as a safety margin on a quick command
+  is what trips this rule, so `refusal/0` tells the model to drop it.
 
   ## Why a refusal and not a rewrite
 
@@ -42,6 +44,7 @@ defmodule Nest.Tools.ShellPipes do
   checks document apply here too: `xargs sh -c 'a | b'` is not seen.
   """
 
+  alias Nest.Tools.ShellCmd
   alias Nest.Tools.ShellTokens
 
   @doc "The wall-clock bound, in milliseconds, at or below which pipes are allowed."
@@ -85,7 +88,11 @@ defmodule Nest.Tools.ShellPipes do
       "instead, use `background: true` (with no pipe — a job's `timeout` is ignored, " <>
       "so its pipes are refused too), then `shell-list` for the log path and " <>
       "`shell-wait` for its output. In the foreground, " <>
-      "`timeout: #{div(@long_command_ms, 1000)}` or less runs the pipe as written."
+      "`timeout: #{div(@long_command_ms, 1000)}` or less runs the pipe as written.\n\n" <>
+      "If you expected this command to finish quickly, drop the `timeout` argument " <>
+      "entirely: the default (#{div(ShellCmd.default_timeout_ms(), 1000)} " <>
+      "seconds) is under the bound, so the pipe runs as written. Otherwise pass " <>
+      "`timeout: #{div(@long_command_ms, 1000)}` or less."
   end
 
   defp invalid_command_message(other) do

@@ -514,6 +514,21 @@ describe("CollapsedHistory", () => {
       render(<CollapsedHistory history={history} />);
       expect(screen.getByText("API Logs (1)")).toBeInTheDocument();
     });
+
+    it("does not report a missing response log for a runtime-synthesized row", () => {
+      // A synthetic assistant row (a notice ack, a bridge) has no API response
+      // by construction, so the archived view must not show the missing-log
+      // indicator for it either.
+      const history = buildHistory([
+        {
+          role: "assistant",
+          parts: [{ kind: "text", text: "Okay, continuing from here." }],
+          metadata: { synthetic: true },
+        },
+      ]);
+      render(<CollapsedHistory history={history} />);
+      expect(screen.queryByText(/API response log missing/i)).toBeNull();
+    });
   });
 
   describe("edge cases", () => {

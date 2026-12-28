@@ -43,8 +43,11 @@ defmodule Nest.Messages.Assistant do
           timestamp: DateTime.t() | nil,
           # Free-form bag for client-specific data. Known keys
           # today: `"stopped_by_user"` (set by the stop handler
-          # when finalizing a partial). Clients with
-          # provider-specific payloads should add named fields
+          # when finalizing a partial), and `"synthetic"` (the
+          # runtime authored the row — a notice ack, an
+          # alternation bridge, a clone ack — so no API response
+          # log is expected; see `Nest.Messages.Message.synthetic_metadata/0`).
+          # Clients with provider-specific payloads should add named fields
           # to this struct rather than reach into metadata.
           metadata: map() | nil,
           api_logs: [map()] | nil,

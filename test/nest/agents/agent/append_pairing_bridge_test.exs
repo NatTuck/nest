@@ -25,6 +25,7 @@ defmodule Nest.Agents.Agent.AppendPairingBridgeTest do
   alias Nest.Agents.PersistedMessage
   alias Nest.LLM.Preflight
   alias Nest.Messages.Assistant
+  alias Nest.Messages.Message
   alias Nest.Messages.MessageList
   alias Nest.Messages.Part
   alias Nest.Messages.System, as: MsgSystem
@@ -104,6 +105,25 @@ defmodule Nest.Agents.Agent.AppendPairingBridgeTest do
       # message rather than silently picking a default wording.
       assert_raise ArgumentError, ~r/unknown idle_bridge_ack kind/, fn ->
         MessageList.idle_bridge_ack(:unknown_tag)
+      end
+    end
+  end
+
+  describe "the synthetic marker on runtime-authored assistant rows" do
+    test "every bridge and acknowledgement carries the synthetic metadata" do
+      # These rows are the runtime's words, not model responses: the marker is
+      # what tells the UI no API response log is expected for them.
+      rows = [
+        MessageList.repair_ack(),
+        MessageList.idle_bridge_ack(:compaction),
+        MessageList.idle_bridge_ack(:load),
+        MessageList.idle_bridge_ack(:live),
+        MessageList.backgrounded_ack(),
+        MessageList.waiting_ack()
+      ]
+
+      for {:assistant, %Assistant{metadata: metadata}} <- rows do
+        assert Message.synthetic?(metadata)
       end
     end
   end

@@ -89,6 +89,16 @@ defmodule Nest.ModesTest do
       refute catalog =~ "compact"
     end
 
+    test "says plan mode is interactive and that opening with a detailed investigation is unacceptable" do
+      catalog = Modes.catalog(true, true)
+
+      assert catalog =~ "Plan mode is **interactive**"
+      assert catalog =~ "your first reply to a user message is a reply, not an investigation"
+      assert catalog =~ "Do not open with a detailed investigation"
+      assert catalog =~ "unacceptable"
+      assert catalog =~ "unless the user explicitly asked you to investigate"
+    end
+
     test "says whether the space enforces the restriction" do
       enforced = Modes.catalog(true, true)
       unenforced = Modes.catalog(true, false)

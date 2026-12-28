@@ -36,6 +36,7 @@ import {
   toolCallsFromParts,
   toolResultsFromParts,
   mediaFromParts,
+  isSyntheticAssistant,
 } from "../utils/messageParts.js";
 import { formatTimestamp } from "../utils/formatTimestamp";
 import { rowAppearance } from "../utils/header.js";
@@ -139,7 +140,8 @@ function MessageBubble({ message }) {
               expectsResponseLog={
                 message.role === "assistant" &&
                 !message.metadata?.error &&
-                !message.metadata?.stopped_by_user
+                !message.metadata?.stopped_by_user &&
+                !isSyntheticAssistant(message)
               }
             />
           </>

@@ -40,6 +40,7 @@ defmodule Nest.Agents.Agent.WorkspaceHandler do
   alias Nest.Agents.Agent.Turn
   alias Nest.Messages.Assistant
   alias Nest.Messages.Header
+  alias Nest.Messages.Message
   alias Nest.Messages.Part
   alias Nest.Messages.User
   alias Nest.Sandbox.Mounts
@@ -178,6 +179,7 @@ defmodule Nest.Agents.Agent.WorkspaceHandler do
          index: nil,
          timestamp: DateTime.utc_now(),
          parts: [%Part.Text{text: "Space environment change confirmed."}],
+         metadata: Message.synthetic_metadata(),
          api_logs: []
        }}
     ]
