@@ -90,7 +90,7 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
       # wire alternation is preserved.
       {:ok,
        [
-         build_attention_assistant(spec.attention),
+         build_assistant(spec.attention),
          ContextReminder.build_user_notice(
            spec.notice,
            spec.mode,
@@ -129,7 +129,7 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
 
         {:ok,
          MessageList.pairing_bridge(messages, notice_row) ++
-           [notice_row, build_single_assistant(ack_text)]}
+           [notice_row, build_assistant(ack_text)]}
 
       # Trailing source `:assistant` (no trailing tool_use). The
       # full `[user(notice), assistant(ack)]` pair lands before
@@ -146,7 +146,7 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
              spec.mode,
              ContextReminder.context_metadata(spec)
            ),
-           build_single_assistant(ack_text)
+           build_assistant(ack_text)
          ]}
     end
   end
@@ -184,7 +184,7 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
         # repair_ack()]`, which would pre-empt the appender's own repair *and*
         # add the second acknowledgement this record must not have.
         notice_row = ContextReminder.build_user_notice(notice, mode)
-        [MessageList.idle_bridge_ack(:live), notice_row, build_single_assistant(ack)]
+        [MessageList.idle_bridge_ack(:live), notice_row, build_assistant(ack)]
     end
   end
 
@@ -210,18 +210,7 @@ defmodule Nest.Agents.Agent.NoticePairInjector do
   # The framing assistant rows (the attention line and every acknowledgement)
   # are the runtime's words, not a model response: they carry the synthetic
   # marker so the UI does not report a missing API response log for them.
-  defp build_attention_assistant(text) do
-    {:assistant,
-     %Assistant{
-       index: nil,
-       timestamp: DateTime.utc_now(),
-       parts: [%Part.Text{text: text}],
-       metadata: Message.synthetic_metadata(),
-       api_logs: []
-     }}
-  end
-
-  defp build_single_assistant(text) do
+  defp build_assistant(text) do
     {:assistant,
      %Assistant{
        index: nil,

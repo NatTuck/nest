@@ -5,6 +5,10 @@ defmodule Nest.Agents.Agent.Turn.BudgetReminder do
   (`max-tool-iterations`). Fires when there are 2 or fewer tool-call
   rounds left. Returns nil when no warning is needed.
 
+  `notice_text/1` itself is pure arithmetic; the caller
+  (`Machine.Transitions.do_dispatch_http/1`) only asks it once a turn has
+  actually spent a round, so a small cap never warns before the first request.
+
   The notice is injected at the LLM-response-construction site (Case 2)
   as a synthetic `[assistant("Tool limit?"), user(notice)]` pair before
   the LLM's next response. The attention text "Tool limit?" is

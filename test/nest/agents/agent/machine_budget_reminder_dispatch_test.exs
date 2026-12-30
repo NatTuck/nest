@@ -16,6 +16,7 @@ defmodule Nest.Agents.Agent.Machine.BudgetReminderDispatchTest do
   import Nest.TestSupport.MachineTestHelpers
 
   alias Nest.Agents.Agent.Machine
+  alias Nest.Agents.Agent.Machine.Phase
 
   # `:iterate` from a chat turn's generating phase reaches `do_dispatch_http`,
   # which is the one site that computes the reminder.
@@ -37,6 +38,18 @@ defmodule Nest.Agents.Agent.Machine.BudgetReminderDispatchTest do
   test "a cap of 2 warns before the second round, not before the first" do
     assert dispatch(2, 0).work.pending_notice == nil
     assert dispatch(2, 1).work.pending_notice =~ "Last tool call round"
+  end
+
+  test "a new turn starts with no pending reminder, so a stopped turn cannot leak one" do
+    # A turn that ends without a response dispatch (stop, jam, HTTP error) can
+    # leave a reminder pending. `Phase.init_turn/2` is the turn boundary, so it
+    # clears the slot: the next turn's first dispatch must not inherit the old
+    # turn's notice.
+    base = state_at(:generating)
+    stale = %{base | work: %{base.work | pending_notice: "Last tool call round. Leaked."}}
+
+    cleared = Phase.init_turn(stale, {:user_message, user()})
+    assert cleared.work.pending_notice == nil
   end
 
   test "a cap of 5 warns with 2 rounds remaining after three rounds" do

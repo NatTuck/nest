@@ -64,8 +64,8 @@ defmodule Nest.Tools.ShellCmdTool do
       "runs under a wall-clock " <>
       "limit of `timeout` seconds (default #{default_timeout_seconds()}): one " <>
       "that outlives it is killed and its output so far is returned. " <>
-      "**Leave `timeout` unset unless you have a concrete reason to expect the " <>
-      "command to take longer than that default** — the default is the " <>
+      "Leave `timeout` unset unless you have a concrete reason to expect the " <>
+      "command to take longer than that default — the default is the " <>
       "intended usage. The limit does not apply to `background: true`. Every " <>
       "call is a shell job " <>
       "while it runs, so it is listed by `shell-list` and `shell-kill` can stop " <>

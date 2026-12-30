@@ -87,12 +87,11 @@ defmodule Nest.Tools.ShellPipes do
       "The log keeps every line; the script decides what comes back. To watch a job " <>
       "instead, use `background: true` (with no pipe — a job's `timeout` is ignored, " <>
       "so its pipes are refused too), then `shell-list` for the log path and " <>
-      "`shell-wait` for its output. In the foreground, " <>
-      "`timeout: #{div(@long_command_ms, 1000)}` or less runs the pipe as written.\n\n" <>
+      "`shell-wait` for its output.\n\n" <>
       "If you expected this command to finish quickly, drop the `timeout` argument " <>
       "entirely: the default (#{div(ShellCmd.default_timeout_ms(), 1000)} " <>
       "seconds) is under the bound, so the pipe runs as written. Otherwise pass " <>
-      "`timeout: #{div(@long_command_ms, 1000)}` or less."
+      "`timeout: #{div(@long_command_ms, 1000)}` or less in the foreground."
   end
 
   defp invalid_command_message(other) do

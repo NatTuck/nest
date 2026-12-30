@@ -111,5 +111,6 @@ defmodule Nest.Messages.Message do
   @doc "Whether a message's metadata marks it as runtime-synthesized."
   @spec synthetic?(map() | nil) :: boolean()
   def synthetic?(%{@synthetic_key => true}), do: true
+  def synthetic?(%{synthetic: true}), do: true
   def synthetic?(_), do: false
 end
