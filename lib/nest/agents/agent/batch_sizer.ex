@@ -65,6 +65,7 @@ defmodule Nest.Agents.Agent.BatchSizer do
   """
 
   alias Nest.Agents.Agent.BatchSizer.FilePolicy
+  alias Nest.Agents.Agent.BatchSizer.FileScope
   alias Nest.Agents.Agent.BatchSizer.Overflow
   alias Nest.Agents.Agent.BatchSizer.ProjectedSize
   alias Nest.Agents.Agent.ResultPolicy
@@ -258,6 +259,16 @@ defmodule Nest.Agents.Agent.BatchSizer do
     # build a context with no space at all.
     :ok = SpaceGate.await(Map.get(ctx, :space_id))
 
+    # The team lead's `*.md` file scope (issue #256) runs before the
+    # read-before-write check so a non-Markdown path gets the delegation
+    # refusal rather than a "read it first" hint.
+    case FileScope.check(tc, ctx) do
+      :ok -> execute_with_file_policy(tc, ctx)
+      {:error, _reason} = err -> {tc, :error, FileScope.error_message(err)}
+    end
+  end
+
+  defp execute_with_file_policy(tc, ctx) do
     case FilePolicy.check(tc, ctx) do
       :ok ->
         do_execute(tc, ctx)
