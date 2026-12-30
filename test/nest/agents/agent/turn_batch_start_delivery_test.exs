@@ -154,6 +154,75 @@ defmodule Nest.Agents.Agent.TurnBatchStartDeliveryTest do
     assert state.live.inbox == []
   end
 
+  test "a note queued behind a runtime notice is delivered when the batch starts" do
+    # Issue #251: the deferral decision read only the queue's head kind, so a
+    # `:runtime` notice at the head suppressed preemption for the whole queue
+    # and a real note behind it waited the full batch. The signal is now
+    # whole-queue (`inbox_preempts` in `Turn.build_ctx/2`).
+    {pid, name} =
+      start_agent(%{
+        model: %{name: "qwen3.5-plus"},
+        vocation_id: programmer_vocation_id_for_test()
+      })
+
+    park_llm_requests(pid)
+    park_agent_sends(pid, hold_result: true)
+
+    MockClient.set_tool_response(%{
+      text: "Sending",
+      tool_calls: [
+        %{id: "send_1", name: "agents-send", arguments: %{"name" => name, "message" => "note"}}
+      ]
+    })
+
+    MockClient.set_response("After the notes")
+
+    :ok = Agent.chat(pid, "start the turn")
+    {_first, llm1} = next_request()
+
+    # The runtime's notice queues first — the agent is streaming, so neither
+    # delivery can preempt anything yet — and the peer's note lands behind it.
+    assert {:ok, :queued} = Agent.deliver_internal(pid, nil, "a runtime notice", :runtime)
+    assert_receive {:chat_inbox, %{count: 1}}, 500
+    assert {:ok, :queued} = Agent.deliver_note(pid, "peer", "peer note")
+    assert_receive {:chat_inbox, %{count: 2}}, 500
+
+    # The response asks for the tool batch, whose worker parks inside its call:
+    # the batch starts and the deferral must fire for the note behind the
+    # notice.
+    release_llm(llm1)
+    assert_receive {:send_blocked, tool}, 500
+
+    {delivered_request, llm2} = next_request()
+
+    # allowlist: snapshot — status + work.backgrounded + inbox + messages
+    state = :sys.get_state(pid, 1_000)
+
+    assert Machine.status_for(state.live.machine) == :streaming
+    assert map_size(state.live.machine.work.backgrounded) == 1
+    assert state.live.inbox == []
+
+    assert Enum.any?(
+             user_texts(delivered_request),
+             &(&1 =~ "[From agent peer | mode: act]\npeer note")
+           )
+
+    assert Enum.any?(user_texts(delivered_request), &(&1 =~ "a runtime notice"))
+
+    send(tool, :release_send)
+    assert_receive {:send_delivered, ^tool}, 500
+    send(tool, :release_result)
+
+    release_llm(llm2)
+    {_third, llm3} = next_request()
+    release_llm(llm3)
+
+    # streaming -> executing_tools (the batch) -> streaming (the deferral armed
+    # at the batch's start) -> idle, then the queued late entries' own turn.
+    assert statuses_until_idle(name) == ["streaming", "executing_tools", "streaming", "idle"]
+    assert statuses_until_idle(name) == ["streaming", "idle"]
+  end
+
   test "a batch-start delivery the context cannot hold stays queued and leaves the mode alone" do
     # The other half of the deferral armed at the batch's start: it runs the same
     # `Backgrounding.step/3` the arrival path runs, so a delivery the context

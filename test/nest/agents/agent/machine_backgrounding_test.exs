@@ -356,6 +356,74 @@ defmodule Nest.Agents.Agent.MachineBackgroundingTest do
       # fixture that sets only `inbox_count` keeps its old meaning.
       assert Machine.Backgrounding.deferred_actions(queued_state()) == [{:drain_inbox}]
     end
+
+    # Issue #251: the head-kind check suppressed preemption for the *whole*
+    # queue, so a real note queued behind a `:runtime` notice waited the full
+    # batch. The signal is now whole-queue (`inbox_preempts`).
+    test "a note queued behind a :runtime head still arms the deferral" do
+      m =
+        put_ctx(executing_state(),
+          inbox_count: 2,
+          inbox_head_kind: :runtime,
+          inbox_preempts: true
+        )
+
+      assert Machine.Backgrounding.deferred_actions(m) == [{:drain_inbox}]
+    end
+
+    test "a note behind a :runtime head arms the deferral at the batch's birth" do
+      # `{:worker_started, …, :tools}` is the moment the #103 deferral fires:
+      # the batch becomes interruptible with the queue already waiting on it.
+      m =
+        put_ctx(executing_state(),
+          inbox_count: 2,
+          inbox_head_kind: :runtime,
+          inbox_preempts: true
+        )
+
+      ref = make_ref()
+
+      assert {:ok, [{:drain_inbox}], next} =
+               Machine.step(m, {:worker_started, ref, self(), :tools})
+
+      assert next.phase == :executing_tools and next.work.worker_ref == ref
+    end
+  end
+
+  describe "a wait tool's batch backgrounded (issue #251)" do
+    test "a late waiting result sets awaiting_watch, so the turn cannot finalize :clean" do
+      # `WaitRest.step/2` is the only other place the marker is set, and a
+      # backgrounded batch's late result takes this route instead — so without
+      # the marker here the turn could finalize `:clean` and tell a tree parent
+      # it finished while the watch is outstanding.
+      m = executing_state()
+      ref = m.work.worker_ref
+
+      m = %{
+        m
+        | work: %{m.work | backgrounded: %{ref => %{pid: m.work.active_worker, ids: ["c1"]}}}
+      }
+
+      wait = %Nest.Messages.ToolResult{
+        tool_call_id: "c1",
+        name: "agents-wait",
+        content: "Watching bob.",
+        is_error: false,
+        state: "waiting"
+      }
+
+      {:ok, actions, next} = Machine.step(m, {:tool_results, ref, [wait]})
+
+      assert [{:deliver_backgrounded, ^ref, {:results, [^wait]}, ["c1"]}] = actions
+      assert next.work.awaiting_watch
+      assert Machine.Phase.finalize_tag(next) == {:finalize, :waiting}
+
+      # An ordinary result leaves the marker off: the turn really is done.
+      ordinary = %{wait | name: "shell-cmd", state: nil}
+      {:ok, _actions, done} = Machine.step(m, {:tool_results, ref, [ordinary]})
+      refute done.work.awaiting_watch
+      assert Machine.Phase.finalize_tag(done) == {:finalize, :clean}
+    end
   end
 
   # --- helpers ---
@@ -411,14 +479,19 @@ defmodule Nest.Agents.Agent.MachineBackgroundingTest do
 
     put_ctx(%{base | work: %{base.work | active_worker: nil}},
       inbox_count: 1,
-      inbox_head_kind: :runtime
+      inbox_head_kind: :runtime,
+      inbox_preempts: false
     )
   end
 
   # The same notice queued while a batch is interruptible: the moment the
   # deferral used to fire and steal the batch.
   defp executing_notice_queued_state do
-    put_ctx(executing_state(), inbox_count: 1, inbox_head_kind: :runtime)
+    put_ctx(executing_state(),
+      inbox_count: 1,
+      inbox_head_kind: :runtime,
+      inbox_preempts: false
+    )
   end
 
   defp put_ctx(m, kv), do: %{m | work: %{m.work | ctx: Enum.into(kv, m.work.ctx)}}
