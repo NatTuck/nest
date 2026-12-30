@@ -346,13 +346,19 @@ defmodule Nest.Tools.ShellCmdTest do
 
     # The model-visible contract: seconds, the default, no cap, and optional
     # (omitting it is what applies the default). The unit is spelled out
-    # because `agents-wait` and `agents-batch` take milliseconds.
+    # because `agents-wait` and `agents-batch` take milliseconds. The intended
+    # usage leads: leave `timeout` unset unless the command is expected to be
+    # slower than the default, and raising it above the pipe bound forbids pipes.
     assert timeout["type"] == "integer"
-    assert timeout["description"] =~ "Wall-clock limit in seconds"
+    assert timeout["description"] =~ "Omit this unless"
+    assert timeout["description"] =~ "the default is the intended usage"
+    assert timeout["description"] =~ "raising it above 30 seconds forbids pipes"
+    assert timeout["description"] =~ "wall-clock limit in seconds"
     assert timeout["description"] =~ "default #{default_seconds}"
     assert timeout["description"] =~ "no upper limit"
     assert timeout["description"] =~ "milliseconds"
     assert tool.description =~ "default #{default_seconds}"
+    assert tool.description =~ "Leave `timeout` unset unless"
     refute Map.has_key?(timeout, "maximum")
     assert tool.parameters_schema["required"] == ["command"]
 

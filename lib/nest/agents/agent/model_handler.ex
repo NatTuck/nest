@@ -56,6 +56,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
   alias Nest.Agents.Agent.Turn
   alias Nest.Messages.Assistant
   alias Nest.Messages.Header
+  alias Nest.Messages.Message
   alias Nest.Messages.Part
   alias Nest.Messages.User
   alias Nest.Models.MultiModal
@@ -131,6 +132,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
          index: nil,
          timestamp: DateTime.utc_now(),
          parts: [%Part.Text{text: ack_text(facts)}],
+         metadata: Message.synthetic_metadata(),
          api_logs: []
        }}
     ]

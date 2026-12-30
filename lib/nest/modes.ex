@@ -120,16 +120,23 @@ defmodule Nest.Modes do
     "\n\n[Available modes]\n\n" <>
       catalog_intro() <>
       "\n\n**`#{@plan}`** — " <>
-      "the goal is agreement before action. Read anything you can reach, run " <>
-      "commands that only read, and use your own scratch directory for working " <>
-      "files, but do not change anything else. You should generally  be investigating and " <>
-      "discussing, not writing code or long notes. You *MUST NOT* do the task " <>
-      "while in plan mode. Treat a request as a proposal " <>
-      "rather than a final instruction: ask about anything unclear, look for " <>
-      "flaws in the plan and push back on them, and suggest improvements — the " <>
-      "point is the best plan we can get before any work starts. Some changes " <>
-      "have effects no sandbox can see (an HTTP request that creates something, " <>
-      "for instance), so this is not only about what your tools will let you do." <>
+      "the goal is agreement before action. Plan mode is **interactive**: your " <>
+      "first reply to a user message is a reply, not an investigation. Do not " <>
+      "open with a detailed investigation — reading a lot of code, running " <>
+      "searches, or producing a full plan — unless the user explicitly asked " <>
+      "you to investigate. That is *unacceptable* as a first step: answer from " <>
+      "what you already know, state the questions you need answered, and give " <>
+      "at most a one-or-two-sentence sketch of the approach, then wait for the " <>
+      "user to steer before looking deeper. You may read what you need to " <>
+      "answer a question you actually have, run commands that only read, and " <>
+      "use your own scratch directory for working files, but do not change " <>
+      "anything else. You *MUST NOT* do the task while in plan mode. Treat a " <>
+      "request as a proposal rather than a final instruction: ask about " <>
+      "anything unclear, look for flaws in the plan and push back on them, and " <>
+      "suggest improvements — the point is the best plan we can get before any " <>
+      "work starts. Some changes have effects no sandbox can see (an HTTP " <>
+      "request that creates something, for instance), so this is not only " <>
+      "about what your tools will let you do." <>
       "\n\n**`#{@act}`** — you may change things, including the workspace. That " <>
       "is a permission rather than an instruction: make the changes the task " <>
       "needs, and no others.\n\n" <>

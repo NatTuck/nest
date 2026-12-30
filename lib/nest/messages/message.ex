@@ -93,4 +93,24 @@ defmodule Nest.Messages.Message do
 
   def maybe_put_tokens(map, n) when is_integer(n) and n >= 0,
     do: Map.put(map, "tokens", n)
+
+  # The metadata marking an assistant row the runtime synthesized (a notice
+  # acknowledgement, an alternation bridge, a clone ack) rather than a model
+  # response. Such a row has no API response log by construction, so the UI must
+  # not show "API response log missing" for it — `Message.jsx` and
+  # `CollapsedHistory.jsx` skip the expectation when this key is true.
+  @synthetic_key "synthetic"
+
+  @doc """
+  The metadata an assistant row carries when the runtime, not the model, wrote
+  it — no API response log is expected for it.
+  """
+  @spec synthetic_metadata() :: map()
+  def synthetic_metadata, do: %{@synthetic_key => true}
+
+  @doc "Whether a message's metadata marks it as runtime-synthesized."
+  @spec synthetic?(map() | nil) :: boolean()
+  def synthetic?(%{@synthetic_key => true}), do: true
+  def synthetic?(%{synthetic: true}), do: true
+  def synthetic?(_), do: false
 end

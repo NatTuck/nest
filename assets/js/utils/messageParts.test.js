@@ -28,6 +28,7 @@ import {
   toolCallsFromParts,
   toolResultsFromParts,
   mediaFromParts,
+  isSyntheticAssistant,
   formatToolCall,
   LONG_FIELD_THRESHOLD,
 } from "./messageParts.js";
@@ -849,5 +850,30 @@ describe("mediaFromParts", () => {
 
     expect(media.map((m) => m.tool_call_id)).toEqual(["c1", "c2"]);
     expect(media.map((m) => m.data)).toEqual(["a", "b"]);
+  });
+});
+
+describe("isSyntheticAssistant", () => {
+  it("is true only for an assistant row the runtime marked synthetic", () => {
+    expect(
+      isSyntheticAssistant({
+        role: "assistant",
+        metadata: { synthetic: true },
+      }),
+    ).toBe(true);
+
+    // A real response row carries no marker.
+    expect(isSyntheticAssistant({ role: "assistant", metadata: null })).toBe(
+      false,
+    );
+    expect(
+      isSyntheticAssistant({ role: "assistant", metadata: { error: true } }),
+    ).toBe(false);
+
+    // A user/tool row is never an assistant row, whatever it carries.
+    expect(
+      isSyntheticAssistant({ role: "user", metadata: { synthetic: true } }),
+    ).toBe(false);
+    expect(isSyntheticAssistant(undefined)).toBe(false);
   });
 });

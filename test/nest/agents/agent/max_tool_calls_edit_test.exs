@@ -21,6 +21,7 @@ defmodule Nest.Agents.Agent.MaxToolCallsEditTest do
   alias Nest.Agents.Agent.Machine.Phase
   alias Nest.Agents.Agent.Turn
   alias Nest.LLM.MockClient
+  alias Nest.Messages.Message
   alias Nest.Messages.Part
   alias Nest.Persistence
 
@@ -115,7 +116,13 @@ defmodule Nest.Agents.Agent.MaxToolCallsEditTest do
       # A cap-only edit says nothing about the model.
       refute notice =~ "Your model changed."
 
-      assert {:assistant, %{parts: [%Part.Text{text: "Tool call budget updated."}]}} = ack_row
+      assert {:assistant,
+              %{parts: [%Part.Text{text: "Tool call budget updated."}], metadata: ack_meta}} =
+               ack_row
+
+      # The ack is the runtime's words, not a model response: it carries the
+      # synthetic marker so the UI does not report a missing API response log.
+      assert Message.synthetic?(ack_meta)
     end
 
     test "clearing the override falls back to the space default" do
@@ -185,6 +192,57 @@ defmodule Nest.Agents.Agent.MaxToolCallsEditTest do
       {:ok, row} = Persistence.fetch_agent(current_space_id(), name)
       assert row.max_tool_calls == 7
       assert Agent.get_public_info(pid).max_tool_calls_effective == 7
+    end
+  end
+
+  describe "the budget reminder with a small cap" do
+    test "a cap of 1 does not inject a 'Last tool call round' pair before the first request" do
+      # Regression: the reminder was computed on the turn's first dispatch too,
+      # so a cap of 1 announced "Last tool call round" before the model had
+      # called anything — and a model reading the `Tool limit?` attention row
+      # could echo it instead of answering. With the gate the turn runs its one
+      # tool round and the forced-final request, with no reminder pair at all.
+      {pid, _name} = start_agent(%{model: model(), max_tool_calls: 1})
+
+      MockClient.set_tool_response(%{
+        text: "checking",
+        tool_calls: [%{id: "call_1", name: "context-check", arguments: %{}}]
+      })
+
+      MockClient.set_response("All done")
+
+      :ok = Agent.chat(pid, "Do the thing")
+      assert_receive {:chat_status, %{status: "idle"}}, 500
+
+      messages = Agent.get_messages(pid)
+
+      # The prompt states the cap, so the check is on runtime notice rows only:
+      # no `[From nest runtime …]` user row about the budget may have landed.
+      refute Enum.any?(messages, fn
+               {:user, %{parts: parts}} when is_list(parts) ->
+                 Enum.any?(parts, fn
+                   %Part.Text{text: text} ->
+                     text =~ "[From nest runtime" and text =~ "tool call round"
+
+                   _ ->
+                     false
+                 end)
+
+               _ ->
+                 false
+             end)
+
+      # The final answer still landed.
+      assert Enum.any?(messages, fn
+               {:assistant, %{parts: parts}} when is_list(parts) ->
+                 Enum.any?(parts, fn
+                   %Part.Text{text: text} -> text == "All done"
+                   _ -> false
+                 end)
+
+               _ ->
+                 false
+             end)
     end
   end
 

@@ -575,7 +575,12 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
 
   defp do_dispatch_http(m) do
     pre_iteration = m.work.iteration
-    notice = BudgetReminder.notice_text(m.work.max_iterations - pre_iteration)
+    # Only warn once the turn has actually spent a round. On a turn's first
+    # request (`pre_iteration == 0`) a small cap (1 or 2) would otherwise
+    # announce "Last tool call round" before the model has called anything,
+    # and a model reading the `Tool limit?` attention pair can echo it instead
+    # of answering the user.
+    notice = budget_notice(m.work.max_iterations, pre_iteration)
     pending_notice = m.work.pending_notice || notice
 
     iteration = pre_iteration + 1
@@ -606,6 +611,11 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
 
     {:ok, actions, machine}
   end
+
+  defp budget_notice(max_iterations, pre_iteration) when pre_iteration > 0,
+    do: BudgetReminder.notice_text(max_iterations - pre_iteration)
+
+  defp budget_notice(_max_iterations, _pre_iteration), do: nil
 
   defp preflight_pending_tools(m, _uses) do
     {:assistant, assistant} = List.last(messages(m))

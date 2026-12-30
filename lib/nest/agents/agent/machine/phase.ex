@@ -257,6 +257,12 @@ defmodule Nest.Agents.Agent.Machine.Phase do
   def init_turn(machine, entry) do
     work = machine.work
 
+    # The iteration-budget reminder is computed per request and consumed on
+    # that request's response, so a turn that ended without a response dispatch
+    # (a stop, a jam, an HTTP error) can leave one behind. A new turn must not
+    # inherit it: a turn's first dispatch never warns (`budget_notice/2`), and a
+    # stale notice would announce a budget from a turn that is over.
+
     %{
       machine
       | work: %{
@@ -265,7 +271,8 @@ defmodule Nest.Agents.Agent.Machine.Phase do
             max_iterations: entry_max_iterations(entry, work.ctx),
             force_finalize: false,
             # A turn's provider-retry budget is per turn (issue #237).
-            retry_attempt: 0
+            retry_attempt: 0,
+            pending_notice: nil
         }
     }
   end

@@ -110,6 +110,25 @@ describe("Message API logs affordance", () => {
     expect(screen.queryByText(/API response log missing/i)).toBeNull();
     expect(screen.queryByText(/API Logs \(/)).toBeNull();
   });
+
+  it("renders nothing for a runtime-synthesized assistant row (no log expected)", () => {
+    // A notice ack, alternation bridge or clone ack is the runtime's words, not
+    // a model response, so the server marks it `metadata.synthetic`. It must
+    // not be reported as a missing API response log.
+    render(
+      <MessageBubble
+        agentName="test-agent"
+        message={assistantMessage({
+          apiLogs: [],
+          parts: [{ kind: "text", text: "Okay, continuing from here." }],
+          metadata: { synthetic: true },
+        })}
+      />,
+    );
+
+    expect(screen.queryByText(/API response log missing/i)).toBeNull();
+    expect(screen.queryByText(/API Logs \(/)).toBeNull();
+  });
 });
 
 describe("Message copy control placement", () => {

@@ -66,7 +66,13 @@ defmodule Nest.Agents.Agent.ModelNoticeTest do
       assert notice =~ "Compaction will trigger automatically"
       assert notice =~ "never stop working due to context concerns"
 
-      assert {:assistant, %{parts: [%Part.Text{text: "Model change confirmed."}]}} = ack_row
+      # The ack is the runtime's words, not a model response: it carries the
+      # synthetic marker so the UI does not expect an API response log.
+      assert {:assistant,
+              %{
+                parts: [%Part.Text{text: "Model change confirmed."}],
+                metadata: %{"synthetic" => true}
+              }} = ack_row
     end
 
     test "a thinking-only edit appends nothing, and is still a real edit" do

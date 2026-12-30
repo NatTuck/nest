@@ -423,3 +423,17 @@ export function mediaFromParts(parts) {
     path: p.path ?? null,
   }));
 }
+
+/**
+ * Whether a message is an assistant row whose text the runtime synthesized
+ * (a notice acknowledgement, an alternation bridge, a clone ack) rather than a
+ * model response.
+ *
+ * Such a row has no API response log by construction, so the API-logs widget
+ * must not report one missing. The server marks it `metadata.synthetic = true`
+ * (`Nest.Messages.Message.synthetic_metadata/0`); a real response row never
+ * carries the key.
+ */
+export function isSyntheticAssistant(message) {
+  return message?.role === "assistant" && message?.metadata?.synthetic === true;
+}

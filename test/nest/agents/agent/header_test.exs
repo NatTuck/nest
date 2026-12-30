@@ -99,7 +99,7 @@ defmodule Nest.Agents.Agent.HeaderTest do
       # without it a user row reads as a human's or a peer's message.
       assert [
                {:user, %User{parts: [%Part.Text{text: notice}], metadata: metadata}},
-               {:assistant, %Assistant{parts: [%Part.Text{text: ack}]}}
+               {:assistant, %Assistant{parts: [%Part.Text{text: ack}], metadata: ack_meta}}
              ] =
                WorkspaceHandler.notice_pair(
                  %{
@@ -112,6 +112,10 @@ defmodule Nest.Agents.Agent.HeaderTest do
                )
 
       assert metadata == %{"mode" => "act"}
+
+      # The ack is the runtime's words, not a model response: it carries the
+      # synthetic marker so the UI does not expect an API response log.
+      assert ack_meta == %{"synthetic" => true}
 
       assert notice ==
                @runtime_header <>
