@@ -52,6 +52,21 @@ defmodule Nest.Agents.Agent.Machine.BudgetReminderDispatchTest do
     assert cleared.work.pending_notice == nil
   end
 
+  test "a new chat turn's dispatch does not inherit a reminder left by a stopped turn" do
+    # The behavior-level half of the `Phase.init_turn/2` unit test: a machine
+    # resting in `:idle` with a stale slot must start its next turn clean.
+    stale = %{
+      state_at(:idle)
+      | work: %{state_at(:idle).work | pending_notice: "Last tool call round. Leaked."}
+    }
+
+    {:ok, _actions, generating} = Machine.step(stale, {:chat_request, {:user_message, user()}})
+    {:ok, actions, next} = Machine.step(generating, :iterate)
+
+    assert Enum.any?(actions, &match?({:spawn_http, _}, &1))
+    assert next.work.pending_notice == nil
+  end
+
   test "a cap of 5 warns with 2 rounds remaining after three rounds" do
     assert dispatch(5, 0).work.pending_notice == nil
     assert dispatch(5, 2).work.pending_notice == nil

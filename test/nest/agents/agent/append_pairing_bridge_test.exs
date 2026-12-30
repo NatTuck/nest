@@ -126,6 +126,26 @@ defmodule Nest.Agents.Agent.AppendPairingBridgeTest do
         assert Message.synthetic?(metadata)
       end
     end
+
+    test "build_clone_fork/4 marks every assistant row it appends" do
+      # Both arms: the fallback path owns a synthetic spawn assistant plus its
+      # ack; the shared-prefix path appends only the ack (the real assistant is
+      # the parent's, and must keep its own metadata). So the claim is about the
+      # rows *appended after the prefix*, not the prefix itself.
+      parent_tail = [assistant_tool_use(0, "call_1")]
+      {fallback, _} = MessageList.build_clone_fork([], 0, "kid", 1)
+      {shared, _} = MessageList.build_clone_fork(parent_tail, 1, "kid", 1)
+
+      for {rows, appended} <- [{fallback, fallback}, {shared, Enum.drop(shared, 1)}] do
+        assert rows != []
+        assistants = Enum.filter(appended, &match?({:assistant, %Assistant{}}, &1))
+        assert assistants != []
+
+        for {:assistant, %Assistant{metadata: metadata}} <- assistants do
+          assert Message.synthetic?(metadata)
+        end
+      end
+    end
   end
 
   describe "MessageList backgrounded builders" do
