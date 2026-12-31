@@ -31,9 +31,9 @@ alias Nest.Vocations
 # capability, and a vocation that should have it says so.
 standard_groups = ["file", "shell", "context", "agents"]
 
-# The groups a vocation that *coordinates* other agents gets: the standard set
-# plus the pane (`decisions-*` / `todos-*`), which is how such an agent asks the
-# human a question or shows its plan instead of burying either in a stop reply.
+# The standard set plus the pane (`decisions-*` / `todos-*`), which is how an
+# agent asks the human a question or shows its plan instead of burying either in
+# a stop reply. `team_lead_groups` below is narrower on purpose (no `shell`).
 lead_groups = standard_groups ++ ["pane"]
 
 # The team lead is forced to delegate (issue #256): no `shell` group, and the

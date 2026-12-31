@@ -361,6 +361,11 @@ defmodule Nest.Agents.Agent.MachineBackgroundingTest do
     # queue, so a real note queued behind a `:runtime` notice waited the full
     # batch. The signal is now whole-queue (`inbox_preempts`).
     test "a note queued behind a :runtime head still arms the deferral" do
+      # The whole-queue signal (`inbox_preempts`) is what `preempts?/1` reads, so
+      # a real note behind a `:runtime` head arms both the deferred-actions
+      # helper and the batch's birth (`{:worker_started, …, :tools}` — the
+      # moment the #103 deferral fires, when the batch becomes interruptible
+      # with the queue already waiting on it).
       m =
         put_ctx(executing_state(),
           inbox_count: 2,
@@ -369,17 +374,6 @@ defmodule Nest.Agents.Agent.MachineBackgroundingTest do
         )
 
       assert Machine.Backgrounding.deferred_actions(m) == [{:drain_inbox}]
-    end
-
-    test "a note behind a :runtime head arms the deferral at the batch's birth" do
-      # `{:worker_started, …, :tools}` is the moment the #103 deferral fires:
-      # the batch becomes interruptible with the queue already waiting on it.
-      m =
-        put_ctx(executing_state(),
-          inbox_count: 2,
-          inbox_head_kind: :runtime,
-          inbox_preempts: true
-        )
 
       ref = make_ref()
 

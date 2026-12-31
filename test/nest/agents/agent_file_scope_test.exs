@@ -62,17 +62,68 @@ defmodule Nest.Agents.Agent.FileScopeTest do
     end
 
     test "resolves a relative path against the mounts workspace before checking" do
-      # The workspace root itself is `.md`-free, and the resolved path keeps the
-      # same extension either way; what this pins is that resolution never
-      # turns an allowed name into a refused one or vice versa.
-      assert FileScope.check(call("file-read", "notes.md"), ctx(@team_lead)) == :ok
+      # `foo.md/` is the case where resolution changes the verdict: the raw
+      # argument's `Path.extname/1` is `""` (the trailing slash), while the
+      # workspace-joined path's is `".md"`. The tool itself normalizes the
+      # trailing slash away before opening, so the gate must allow it.
+      assert FileScope.check(call("file-read", "foo.md/"), ctx(@team_lead)) == :ok
 
+      # With no workspace there is nothing to resolve against, so the raw
+      # argument is checked: its extname is `""` and it is refused.
+      assert FileScope.check(call("file-read", "foo.md/"), ctx(@team_lead, workspace: nil)) ==
+               {:error, {:team_lead_md_only, "foo.md/"}}
+
+      # A relative non-markdown path is still refused after resolution.
       assert FileScope.check(call("file-read", "lib/foo.ex"), ctx(@team_lead)) ==
                {:error, {:team_lead_md_only, "lib/foo.ex"}}
+    end
 
-      # No workspace configured: falls back to the raw argument.
-      assert FileScope.check(call("file-read", "notes.md"), ctx(@team_lead, workspace: nil)) ==
+    test "a symlink named *.md pointing at a non-markdown file is refused" do
+      # `Nest.FSPath.canonical/1` resolves symlinks before the extension check,
+      # so the gate sees the file the sandbox will actually open. The workspace
+      # is a real directory under the test's `_build/tmp` (not /tmp, whose bind
+      # would shadow it).
+      ws =
+        Path.join([
+          File.cwd!(),
+          "_build",
+          "tmp",
+          "file-scope-#{System.unique_integer([:positive])}"
+        ])
+
+      File.mkdir_p!(ws)
+      on_exit(fn -> File.rm_rf!(ws) end)
+
+      File.write!(Path.join(ws, "lib.ex"), "defmodule X do end")
+      File.ln_s!(Path.join(ws, "lib.ex"), Path.join(ws, "notes.md"))
+
+      assert FileScope.check(call("file-read", "notes.md"), ctx(@team_lead, workspace: ws)) ==
+               {:error, {:team_lead_md_only, "notes.md"}}
+
+      # A symlink to a real markdown file is still allowed.
+      File.write!(Path.join(ws, "plan.md"), "# plan")
+      File.ln_s!(Path.join(ws, "plan.md"), Path.join(ws, "alias.md"))
+
+      assert FileScope.check(call("file-read", "alias.md"), ctx(@team_lead, workspace: ws)) ==
                :ok
+    end
+
+    test "a directory named *.md passes this gate and is refused by the tool" do
+      # The gate is an extension check only — it does not stat the target, so a
+      # directory named `dir.md` passes here. The file tool itself refuses it
+      # (`EISDIR`), which is where that error belongs.
+      ws =
+        Path.join([
+          File.cwd!(),
+          "_build",
+          "tmp",
+          "file-scope-dir-#{System.unique_integer([:positive])}"
+        ])
+
+      File.mkdir_p!(Path.join(ws, "dir.md"))
+      on_exit(fn -> File.rm_rf!(ws) end)
+
+      assert FileScope.check(call("file-read", "dir.md"), ctx(@team_lead, workspace: ws)) == :ok
     end
 
     test "leaves other vocations and other tools untouched" do

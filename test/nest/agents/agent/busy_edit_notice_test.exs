@@ -8,8 +8,9 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
   the turn boundary after a tool batch, a compaction resume, or an unblock of a
   blocked phase. The queued notice is one `:runtime` entry holding the body
   (the drain adds `[From nest runtime | mode: M]`), a second edit replaces a
-  still-queued notice rather than adding one, and an edit never unblocks a
-  blocked phase other than `:model_missing`.
+  still-queued notice rather than adding one. An edit unblocks `:model_missing`
+  (the recovery it exists for) and `:context_overflow` when the new context
+  limit is larger; every other blocked phase keeps its own exit.
 
   Split from `ModelNoticeTest`, which pins the idle pair path and the
   `:model_missing` repair.
@@ -181,7 +182,7 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
 
       {messages3, worker3} = next_request()
       release_llm(worker3)
-      await_idle(pid)
+      AgentStateHelpers.wait_idle(pid)
 
       rows = Agent.get_messages(pid)
       assert :ok = Preflight.validate(rows)
@@ -262,7 +263,7 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
 
       {messages3, worker3} = next_request()
       release_llm(worker3)
-      await_idle(pid)
+      AgentStateHelpers.wait_idle(pid)
 
       rows = Agent.get_messages(pid)
       assert :ok = Preflight.validate(rows)
@@ -308,7 +309,7 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       # turn it starts is answered.
       MockClient.set_response("Noted.")
       release_llm(worker)
-      await_idle(pid)
+      AgentStateHelpers.wait_idle(pid)
 
       rows = Agent.get_messages(pid)
       assert :ok = Preflight.validate(rows)
@@ -321,13 +322,18 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       MockClient.set_error("bad request")
       MockClient.set_response("Recovered")
 
-      {pid, name} = start_agent(%{model: %{name: "qwen3.5-plus"}})
+      {pid, _name} = start_agent(%{model: %{name: "qwen3.5-plus"}})
       stub_mock_client_config(pid)
 
-      capture_log(fn ->
-        :ok = Agent.chat(pid, "Hello")
-        assert_receive {:chat_status, %{status: "llm_failed"}}, 1_000
-      end)
+      log =
+        capture_log(fn ->
+          :ok = Agent.chat(pid, "Hello")
+          assert_receive {:chat_status, %{status: "llm_failed"}}, 1_000
+        end)
+
+      # The provider failure is logged (the jam is the phase that follows it).
+      assert log =~ "bad request"
+      assert log =~ "Machine.Retry.error/3"
 
       assert :ok = Agent.set_model(pid, %{name: "MiniMax-M2.5", provider: "model-studio"})
 
@@ -342,28 +348,53 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       assert content =~ ~s("MiniMax-M2.5")
 
       # Unblocking with Dismiss drains the notice, and the model answers it.
-      capture_log(fn -> :ok = Agent.dismiss_llm_error(pid) end)
-      await_idle(pid)
+      # (The successful Dismiss path logs nothing, so no capture.)
+      :ok = Agent.dismiss_llm_error(pid)
+      AgentStateHelpers.wait_idle(pid)
 
       rows = Agent.get_messages(pid)
       assert :ok = Preflight.validate(rows)
       assert Enum.any?(rows, &(text_of(&1) =~ "Your model changed."))
-
-      assert Agent.get_public_info(pid, 1_000).status == :idle
-      _ = name
     end
 
-    test "an edit while :context_overflow does not unblock the agent" do
+    test "an edit while :context_overflow to a larger window unblocks the agent" do
+      # The banner's only remedy is "switch to a model with a larger context
+      # window", so that edit must re-attempt the queued work under the new
+      # window. `pegasus-per-model-test` has a 32k limit, `qwen3.5-plus` 512k.
+      {pid, _name} =
+        start_agent(%{model: %{name: "pegasus-per-model-test", provider: "pegasus"}})
+
+      AgentStateHelpers.set_status(pid, :context_overflow)
+
+      assert :ok = Agent.set_model(pid, %{name: "qwen3.5-plus", provider: "model-studio"})
+
+      # Unblocked: the agent is idle again and the notice pair landed.
+      assert Agent.get_public_info(pid, 1_000).status == :idle
+
+      # allowlist: snapshot — status + inbox + messages
+      state = :sys.get_state(pid, 1_000)
+      assert state.live.inbox == []
+
+      rows = Agent.get_messages(pid)
+      assert :ok = Preflight.validate(rows)
+      assert Enum.any?(rows, &(text_of(&1) =~ "Your model changed."))
+      assert Enum.any?(rows, &(text_of(&1) =~ ~s("qwen3.5-plus")))
+    end
+
+    test "an edit while :context_overflow to a same-or-smaller window stays blocked" do
+      # `qwen3.5-plus` is 512k, `pegasus-per-model-test` 32k: smaller, so the
+      # edit cannot help and the agent stays blocked, the notice queued.
       {pid, _name} = start_agent(%{model: %{name: "qwen3.5-plus", provider: "model-studio"}})
       AgentStateHelpers.set_status(pid, :context_overflow)
 
-      assert :ok = Agent.set_model(pid, %{name: "MiniMax-M2.5", provider: "model-studio"})
+      assert :ok = Agent.set_model(pid, %{name: "pegasus-per-model-test", provider: "pegasus"})
 
       assert Agent.get_public_info(pid, 1_000).status == :context_overflow
 
       # allowlist: snapshot — status + inbox
       state = :sys.get_state(pid, 1_000)
-      assert [%{kind: :runtime, notice: :model}] = state.live.inbox
+      assert [%{kind: :runtime, notice: :model, content: content}] = state.live.inbox
+      assert content =~ ~s("pegasus-per-model-test")
 
       reset_to_idle(pid)
     end
@@ -372,6 +403,8 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       {pid, _name} = start_agent(%{model: %{name: "qwen3.5-plus", provider: "model-studio"}})
       AgentStateHelpers.set_status(pid, :compaction_failed)
 
+      # A larger-window edit is not this phase's exit either: `:compaction_failed`
+      # needs `retry_compaction`.
       assert :ok = Agent.set_model(pid, %{name: "MiniMax-M2.5", provider: "model-studio"})
 
       assert Agent.get_public_info(pid, 1_000).status == :compaction_failed
@@ -393,9 +426,5 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       state = put_in(state.live.inbox, [])
       put_in(state.live.machine, Machine.status_to_machine(state.live.machine, :idle))
     end)
-  end
-
-  defp await_idle(pid) do
-    AgentStateHelpers.wait_idle(pid)
   end
 end

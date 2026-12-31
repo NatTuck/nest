@@ -13,6 +13,10 @@ defmodule Nest.Repo.Migrations.RestrictTeamLeadToMarkdown do
   Idempotent: running it twice writes the same values. Fresh databases get the
   same values from `priv/repo/seeds.exs`; the test suite pins that the two
   agree.
+
+  `down/0` restores the previous tools and prompt unconditionally, so a rollback
+  discards any operator customisation of the `team-lead` row made since the
+  migration ran.
   """
 
   use Ecto.Migration

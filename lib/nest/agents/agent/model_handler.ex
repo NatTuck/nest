@@ -56,15 +56,20 @@ defmodule Nest.Agents.Agent.ModelHandler do
   budget in the notice rather than rebuilding the system message. When a single
   edit moves both the model and the cap, one pair covers both.
 
-  ## The give-up it performs
+  ## The give-up it performs (idle path only)
 
-  The notice rests the machine (`Phase.rest/4`), and the resting funnel prepends
-  the reply give-up (`Machine.GiveUp`). So changing the model of an **idle agent
-  that still owes a peer an answer** tells that peer the runtime gave up waiting
-  for it — which is surprising for what looks like a settings change, but is the
-  same rule every resting transition follows (the workspace notice included): a
-  rest ends the turn, and a turn that ends owing a reply cannot keep working.
-  `MachineDebtTest` asserts it for this site like the others.
+  On the **idle** path the notice rests the machine (`Phase.rest/4`), and the
+  resting funnel prepends the reply give-up (`Machine.GiveUp`). So changing the
+  model of an **idle agent that still owes a peer an answer** tells that peer the
+  runtime gave up waiting for it — which is surprising for what looks like a
+  settings change, but is the same rule every resting transition follows (the
+  workspace notice included): a rest ends the turn, and a turn that ends owing a
+  reply cannot keep working. `MachineDebtTest` asserts it for this site like the
+  others.
+
+  A **busy or blocked** edit does not rest the machine: it queues the notice and
+  leaves the turn (and any reply debt it carries) alone, so no give-up is
+  performed.
   """
 
   require Logger
@@ -302,7 +307,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
         state =
           new_state
-          |> unblock_and_announce(old_status)
+          |> unblock_and_announce(old_status, old_facts.context_limit)
           |> announce_model_change(old_facts, new_facts(new_state, old_facts))
 
         {:reply, :ok, state}
@@ -363,13 +368,27 @@ defmodule Nest.Agents.Agent.ModelHandler do
   # changes; when the agent was already idle the status is unchanged, so
   # we broadcast explicitly to push the new model to subscribers.
   #
-  # Only `:model_missing` is unblocked by an edit (issue #254): the other
-  # blocked phases (`:context_overflow`, `:llm_failed`, `:compaction_failed`,
-  # `:needs_repair`, `:compaction_loop_detected`) have their own exits, and an
-  # edit must not unstick them as a side effect. For those the machine is left
-  # alone and the status broadcast pushes the new model, limit and cap.
-  defp unblock_and_announce(state, old_status) do
-    state = if old_status == :model_missing, do: settle_unblocked(state), else: state
+  # An edit unblocks exactly two blocked phases (issue #254):
+  #
+  #   * `:model_missing` — the recovery the edit exists for;
+  #   * `:context_overflow` — *only* when the new effective context limit is
+  #     larger than the old one. The banner's only remedy is "switch to a model
+  #     with a larger context window", so that edit must re-attempt the queued
+  #     batch (the `{:unblocked}` rest emits `{:drain_inbox}`) under the new
+  #     window. A same-or-smaller-window edit leaves the agent blocked.
+  #
+  # Every other blocked phase (`:llm_failed`, `:compaction_failed`,
+  # `:needs_repair`, `:compaction_loop_detected`) keeps its own exit: an edit
+  # must not unstick it as a side effect. For those the machine is left alone
+  # and the status broadcast pushes the new model, limit and cap.
+  defp unblock_and_announce(state, old_status, old_limit) do
+    new_limit = state.llm_metrics.context_limit
+
+    unblocked? =
+      old_status == :model_missing or
+        (old_status == :context_overflow and new_limit > old_limit)
+
+    state = if unblocked?, do: settle_unblocked(state), else: state
 
     if Machine.status_for(state.live.machine) == old_status do
       Broadcasts.status(state)
@@ -450,15 +469,19 @@ defmodule Nest.Agents.Agent.ModelHandler do
   # entry holds the body only — the drain adds the `[From nest runtime | mode:
   # M]` header at render time, exactly as for any other queued entry — and a
   # second edit replaces a notice still in the queue rather than adding one.
+  # (This function is reached only when the status is not `:idle`, so there is
+  # nothing to drain here.)
   #
-  # A `:compacting` agent whose machine entry carries a staged model notice is
-  # left alone: the machine is the only transition authority, and the staged
-  # notice lands when that compaction commits. The queued notice is drained
-  # right after, at the resume, so the agent ends with the latest facts.
+  # Limitation, when the agent is `:compacting` with a *staged* model notice on
+  # its compaction entry (`{:compaction, _, %{kind: :model}}`): the machine is
+  # the only transition authority, so the staged notice is left alone and lands
+  # when that compaction commits — carrying the facts as of *that* edit — and
+  # the queued notice (the latest facts) is drained right after, at the resume.
+  # The agent therefore sees the staged facts and then the latest facts, rather
+  # than only the latest. Correcting the staged entry in place would mean
+  # mutating the machine outside a transition, which is not done.
   defp queue_model_notice(state, new_facts) do
-    state
-    |> Inbox.enqueue_model_notice(notice_body(new_facts))
-    |> Turn.drain_if_idle()
+    Inbox.enqueue_model_notice(state, notice_body(new_facts))
   end
 
   # Mutate the state for a new model/client and, when the edit named one, a new

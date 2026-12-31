@@ -2,16 +2,18 @@ defmodule Nest.Agents.Agent.Inbox do
   @moduledoc """
   The `Agent`'s queued-message inbox.
 
-  Three producers queue here:
+  Four producers queue here:
 
     * an `agents-send` tool call from another agent
       (`Agent.deliver_note/4` → `handle_delivery/4`), recorded with
       `kind: :agent`,
     * a human chat message that arrived while the agent was busy
       (`Agent.chat/5` → `Callbacks.chat_or_queue/5` →
-      `deliver_user_message/5`), recorded with `kind: :user`, and
+      `deliver_user_message/5`), recorded with `kind: :user`,
     * the runtime's own result for this agent
-      (`enqueue_internal/6`, W2's async spawn/batch completion).
+      (`enqueue_internal/6`, W2's async spawn/batch completion), and
+    * a model-change notice queued while the agent is busy or blocked
+      (`enqueue_model_notice/2`, issue #254).
 
   An entry is
   `%{id, from, content, timestamp, kind, mode, source, fulfilled_ids, parts}`.
@@ -140,6 +142,7 @@ defmodule Nest.Agents.Agent.Inbox do
   alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Inbox.Delivery
   alias Nest.Agents.Agent.Inbox.Loss
+  alias Nest.Agents.Agent.Inbox.ModelNotice
   alias Nest.Agents.Agent.Inbox.Render
   alias Nest.Agents.Agent.Machine
   alias Nest.Agents.Agent.Timeline
@@ -483,36 +486,12 @@ defmodule Nest.Agents.Agent.Inbox do
   @doc """
   Queue a model-change notice as one `:runtime` entry (issue #254).
 
-  `body` is the notice text without the runtime header (the drain adds it at
-  render time); a still-queued notice is replaced, so the queue carries the
-  latest facts and not two notices.
+  The implementation lives in `Nest.Agents.Agent.Inbox.ModelNotice` (it keeps
+  this module under the credo line cap); this delegate keeps `Inbox` the one
+  public surface for queue producers.
   """
   @spec enqueue_model_notice(Agent.t(), String.t()) :: Agent.t()
-  def enqueue_model_notice(state, body) do
-    state = drop_queued_model_notice(state)
-    {state, entry} = put_entry(state, nil, body, :runtime, nil)
-    entry = Map.put(entry, :notice, :model)
-    inbox = List.replace_at(state.live.inbox, -1, entry)
-    state = broadcast_append(%{state | live: %{state.live | inbox: inbox}}, [entry])
-
-    record_inbox(state, :enqueued, nil, :runtime, body,
-      count: length(state.live.inbox),
-      disposition: :queued
-    )
-
-    state
-  end
-
-  defp drop_queued_model_notice(state) do
-    case Enum.find(state.live.inbox, &(Map.get(&1, :notice) == :model)) do
-      nil ->
-        state
-
-      entry ->
-        state = %{state | live: %{state.live | inbox: List.delete(state.live.inbox, entry)}}
-        broadcast_remove(state, [entry.id])
-    end
-  end
+  defdelegate enqueue_model_notice(state, body), to: ModelNotice, as: :enqueue
 
   @doc """
   Log the reply obligations this agent loses with its process.

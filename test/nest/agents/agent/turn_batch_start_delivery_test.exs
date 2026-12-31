@@ -89,7 +89,7 @@ defmodule Nest.Agents.Agent.TurnBatchStartDeliveryTest do
 
     {delivered_request, llm2} = next_request()
 
-    # allowlist: snapshot — status + work.backgrounded + inbox + messages
+    # allowlist: snapshot — status + work.backgrounded + inbox
     state = :sys.get_state(pid, 1_000)
 
     # The batch moved to the background and is still running (its worker is
@@ -195,7 +195,7 @@ defmodule Nest.Agents.Agent.TurnBatchStartDeliveryTest do
 
     {delivered_request, llm2} = next_request()
 
-    # allowlist: snapshot — status + work.backgrounded + inbox + messages
+    # allowlist: snapshot — status + work.backgrounded + inbox
     state = :sys.get_state(pid, 1_000)
 
     assert Machine.status_for(state.live.machine) == :streaming

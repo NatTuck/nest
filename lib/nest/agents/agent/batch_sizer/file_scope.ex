@@ -21,11 +21,21 @@ defmodule Nest.Agents.Agent.BatchSizer.FileScope do
 
   The extension is checked on the resolved path when `Mounts.resolve/2`
   succeeds (otherwise on the raw argument) and matched case-insensitively, so
-  `NOTES.MD` is allowed alongside `notes.md`. A path with no extension, a
-  hidden file named `.md` (whose `Path.extname/1` is `""`), or a directory
-  named `*.md` is refused: only a Markdown file's own extension counts.
+  `NOTES.MD` is allowed alongside `notes.md`. A path with no extension or a
+  hidden file named `.md` (whose `Path.extname/1` is `""`) is refused.
+
+  The resolved path is canonicalized with `Nest.FSPath.canonical/1` before the
+  extension check, so a symlink named `notes.md` pointing at `lib/foo.ex` is
+  refused on the target's extension (the gate reads the path the sandbox will
+  actually open). A path whose components do not exist canonicalizes to its
+  expanded form, so a not-yet-created `notes.md` is still allowed.
+
+  The gate is an extension check only — it does not stat the target. A
+  *directory* named `dir.md` passes this gate; the file tool itself refuses it
+  (`EISDIR`), which is the right place for that error.
   """
 
+  alias Nest.FSPath
   alias Nest.Messages.ToolCall
   alias Nest.Sandbox.Mounts
 
@@ -66,7 +76,9 @@ defmodule Nest.Agents.Agent.BatchSizer.FileScope do
   defp check_path(path, _ctx) when not is_binary(path), do: :ok
 
   defp check_path(path, ctx) do
-    if markdown?(resolved(path, ctx)), do: :ok, else: {:error, {:team_lead_md_only, path}}
+    if markdown?(FSPath.canonical(resolved(path, ctx))),
+      do: :ok,
+      else: {:error, {:team_lead_md_only, path}}
   end
 
   defp path_of(%ToolCall{arguments: %{"path" => path}}), do: path
