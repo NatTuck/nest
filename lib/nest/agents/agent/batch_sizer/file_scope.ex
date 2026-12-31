@@ -27,8 +27,9 @@ defmodule Nest.Agents.Agent.BatchSizer.FileScope do
   The resolved path is canonicalized with `Nest.FSPath.canonical/1` before the
   extension check, so a symlink named `notes.md` pointing at `lib/foo.ex` is
   refused on the target's extension (the gate reads the path the sandbox will
-  actually open). A path whose components do not exist canonicalizes to its
-  expanded form, so a not-yet-created `notes.md` is still allowed.
+  actually open). A path whose components do not exist canonicalizes to the
+  input path unchanged (`FSPath`'s fallback), so a not-yet-created `notes.md`
+  is still allowed.
 
   The gate is an extension check only — it does not stat the target. A
   *directory* named `dir.md` passes this gate; the file tool itself refuses it

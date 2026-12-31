@@ -246,8 +246,9 @@ defmodule MachineCompactionTest do
       assert {:user, %{parts: [%Part.Text{text: notice}]}} = notice_row
       assert notice =~ ~s(Your model changed. It is now "m".)
 
-      # The resume also drains the inbox, so the newer queued notice lands in
-      # the next step.
+      # The resume's `{:drain_inbox}` is what picks the newer queued notice up
+      # next: `resume_notice/2` always emits it (the drain is a no-op on an
+      # empty queue), so the ordering pin is the action's presence here.
       assert {:drain_inbox} in actions
     end
 

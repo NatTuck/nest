@@ -364,19 +364,33 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       {pid, _name} =
         start_agent(%{model: %{name: "pegasus-per-model-test", provider: "pegasus"}})
 
+      stub_mock_client_config(pid)
       AgentStateHelpers.set_status(pid, :context_overflow)
+
+      # A message queued while the agent was blocked: the edit's `{:unblocked}`
+      # settle must drain it (under the new window) rather than leaving it
+      # stranded behind the block.
+      AgentStateHelpers.replace_state(pid, fn state ->
+        put_in(state.live.inbox, [queued_agent_entry("queued while blocked")])
+      end)
+
+      MockClient.set_response("Recovered")
+      MockClient.set_response("Noted.")
 
       assert :ok = Agent.set_model(pid, %{name: "qwen3.5-plus", provider: "model-studio"})
 
-      # Unblocked: the agent is idle again and the notice pair landed.
-      assert Agent.get_public_info(pid, 1_000).status == :idle
+      # Unblocked: the `{:unblocked}` settle's drain delivered the queued entry
+      # and the notice pair landed; the turn that message started is answered
+      # and the agent settles idle.
+      AgentStateHelpers.wait_idle(pid)
 
-      # allowlist: snapshot — status + inbox + messages
+      # allowlist: snapshot — status + inbox
       state = :sys.get_state(pid, 1_000)
       assert state.live.inbox == []
 
       rows = Agent.get_messages(pid)
       assert :ok = Preflight.validate(rows)
+      assert Enum.any?(rows, &(text_of(&1) =~ "queued while blocked"))
       assert Enum.any?(rows, &(text_of(&1) =~ "Your model changed."))
       assert Enum.any?(rows, &(text_of(&1) =~ ~s("qwen3.5-plus")))
     end
@@ -426,5 +440,21 @@ defmodule Nest.Agents.Agent.BusyEditNoticeTest do
       state = put_in(state.live.inbox, [])
       put_in(state.live.machine, Machine.status_to_machine(state.live.machine, :idle))
     end)
+  end
+
+  # One queued peer entry, in the shape `Inbox.serialize/1` reads (the drain
+  # builds its delivered message from it).
+  defp queued_agent_entry(content) do
+    %{
+      id: Inbox.new_id(),
+      from: "peer",
+      content: content,
+      timestamp: DateTime.utc_now(),
+      kind: :agent,
+      mode: nil,
+      source: false,
+      fulfilled_ids: [],
+      parts: nil
+    }
   end
 end

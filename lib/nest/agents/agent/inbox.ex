@@ -16,7 +16,8 @@ defmodule Nest.Agents.Agent.Inbox do
       (`enqueue_model_notice/2`, issue #254).
 
   An entry is
-  `%{id, from, content, timestamp, kind, mode, source, fulfilled_ids, parts}`.
+  `%{id, from, content, timestamp, kind, mode, source, fulfilled_ids, parts}`,
+  plus an optional internal `notice` marker (see below).
   `content` is stored **verbatim** (no header — that is added when the entry
   is delivered), `mode` is the mode the entry asks the
   recipient to run under — a human's own, or a peer's `set_mode` — and is `nil`
@@ -26,7 +27,8 @@ defmodule Nest.Agents.Agent.Inbox do
   backgrounded batch's result answers, issue #36), empty for other producers,
   and `parts` (the segment split of `content` a backgrounded batch's notice
   carries, `nil` for every other producer — see `enqueue_runtime/3`). A queued
-  model-change notice (issue #254) carries internal `notice: :model`.
+  model-change notice (issue #254) carries internal `notice: :model`, which
+  `serialize/1` does not emit.
 
   ## Kinds
 

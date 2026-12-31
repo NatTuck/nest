@@ -18,6 +18,7 @@ defmodule Nest.Agents.Agent.FileScopeTest do
   alias Nest.Messages.ToolCall
   alias Nest.Messages.ToolResult
   alias Nest.Sandbox.Mounts
+  alias Nest.Test.TmpCleanup
 
   @team_lead %{slug: "team-lead"}
   @programmer %{slug: "programmer"}
@@ -92,7 +93,7 @@ defmodule Nest.Agents.Agent.FileScopeTest do
         ])
 
       File.mkdir_p!(ws)
-      on_exit(fn -> File.rm_rf!(ws) end)
+      on_exit(fn -> TmpCleanup.rm_tmp!(ws, "file-scope-") end)
 
       File.write!(Path.join(ws, "lib.ex"), "defmodule X do end")
       File.ln_s!(Path.join(ws, "lib.ex"), Path.join(ws, "notes.md"))
@@ -121,7 +122,7 @@ defmodule Nest.Agents.Agent.FileScopeTest do
         ])
 
       File.mkdir_p!(Path.join(ws, "dir.md"))
-      on_exit(fn -> File.rm_rf!(ws) end)
+      on_exit(fn -> TmpCleanup.rm_tmp!(ws, "file-scope-dir-") end)
 
       assert FileScope.check(call("file-read", "dir.md"), ctx(@team_lead, workspace: ws)) == :ok
     end
