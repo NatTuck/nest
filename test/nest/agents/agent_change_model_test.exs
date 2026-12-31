@@ -162,8 +162,8 @@ defmodule Nest.Agents.Agent.ChangeModelTest do
     end
   end
 
-  describe "Agent.set_model/2 refusal paths" do
-    test "rejects while the agent is :streaming" do
+  describe "Agent.set_model/2 while busy (issue #254)" do
+    test "accepts the edit while the agent is :streaming and queues the notice" do
       {pid, _name} =
         persist_and_start!(%{
           name: "busy-agent",
@@ -186,26 +186,36 @@ defmodule Nest.Agents.Agent.ChangeModelTest do
         1_000
       )
 
-      # allowlist: snapshot — client config + model
-      state_before = :sys.get_state(pid, 1_000)
-
       result =
         Agent.set_model(pid, %{
           name: "claude-3-opus-20240229",
           provider: "anthropic-provider"
         })
 
-      assert result == {:error, :agent_busy}
+      # The edit lands at once (issue #254): the state mutation applies even
+      # while a turn is streaming, and the notice queues for the next boundary.
+      assert result == :ok
 
-      # allowlist: snapshot — client config + model + status
+      # allowlist: snapshot — client config + model + status + inbox
       state_after = :sys.get_state(pid, 1_000)
-      assert state_after.client_config.client == state_before.client_config.client
-      assert state_after.model == state_before.model
+      assert state_after.client_config.model == "claude-3-opus-20240229"
+
+      assert state_after.model == %{
+               name: "claude-3-opus-20240229",
+               provider: "anthropic-provider"
+             }
+
       assert Machine.status_for(state_after.live.machine) == :streaming
 
-      # The `:streaming` status was fabricated for the refusal check
-      # (there is no real turn). Restore idle so the teardown's
-      # zero-in-flight-agents assertion holds.
+      # The notice is one queued `:runtime` entry carrying the new facts — not
+      # lost, and not delivered into a turn that is mid-stream.
+      assert [%{kind: :runtime, from: nil, content: content}] = state_after.live.inbox
+      assert content =~ ~s(Your model changed. It is now "claude-3-opus-20240229".)
+      refute content =~ "[From nest runtime"
+
+      # The `:streaming` status was fabricated for this check (there is no
+      # real turn). Restore idle so the teardown's zero-in-flight-agents
+      # assertion holds; the fabricated queue is dropped with it.
       :sys.replace_state(
         pid,
         fn state ->
@@ -213,7 +223,8 @@ defmodule Nest.Agents.Agent.ChangeModelTest do
             state
             | live: %{
                 state.live
-                | machine: Machine.status_to_machine(state.live.machine, :idle)
+                | inbox: [],
+                  machine: Machine.status_to_machine(state.live.machine, :idle)
               }
           }
         end,

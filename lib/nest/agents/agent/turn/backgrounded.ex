@@ -152,24 +152,38 @@ defmodule Nest.Agents.Agent.Turn.Backgrounded do
      "Understood. I will not wait for them."}
   end
 
-  defp result_parts(%{name: name, content: content}) do
+  defp result_parts(%{name: name, content: content} = result) do
     # `to_string/1` keeps `Segment.t/0`'s contract true: the old wording
     # interpolated the content (`"…\n\n#{content}"`), which coerced it, and a
     # segment's text reaches the wire as a `Part.Text`, where a non-binary would
     # be a malformed row rather than a coerced one.
-    [{:text, result_prose(name, content)}, {:output, to_string(content)}]
+    [{:text, result_prose(name, content, result)}, {:output, to_string(content)}]
   end
 
   # The sentence, with the blank line that has always separated it from the
   # output it introduces. The separator rides the prose segment rather than the
   # output one so the output segment is exactly the command's own bytes.
-  defp result_prose(name, content) do
-    if timed_out?(content) do
-      "Your backgrounded command (#{name}) timed out. Its output so far:\n\n"
-    else
-      "Your backgrounded command (#{name}) finished. Its result:\n\n"
+  #
+  # A `state: "waiting"` result is a wait tool's: the call registered a watch
+  # and the watch is still outstanding, so saying the call "finished" would be
+  # false (a late waiting result reaches this path when the batch was
+  # backgrounded, `Machine.Transitions`' backgrounded tool_results clause).
+  defp result_prose(name, content, result) do
+    cond do
+      waiting?(result) ->
+        "Your backgrounded tool call (#{name}) registered a watch and is still " <>
+          "waiting. Its result so far:\n\n"
+
+      timed_out?(content) ->
+        "Your backgrounded command (#{name}) timed out. Its output so far:\n\n"
+
+      true ->
+        "Your backgrounded command (#{name}) finished. Its result:\n\n"
     end
   end
+
+  defp waiting?(%{state: "waiting"}), do: true
+  defp waiting?(_result), do: false
 
   # The blank line between results: `Nest.Messages.Segment.separate/1` puts it on
   # each result's *last* segment (its output), so the next result's prose starts

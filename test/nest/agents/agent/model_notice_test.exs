@@ -151,14 +151,13 @@ defmodule Nest.Agents.Agent.ModelNoticeTest do
     end
   end
 
-  describe "a change that races a queued message" do
-    test "the notice cannot land, so the change is logged and still persisted" do
+  describe "a change that races a queued message (issue #254)" do
+    test "the notice queues behind the turn the unblock's drain started, then lands" do
       # A `:model_missing` agent being repaired while a message is already queued:
       # the `{:unblocked}` settle's drain delivers it, so the machine is
-      # `:generating` by the time the notice is settled, its `:idle`-only arm does
-      # not match, and the agent works on with a prompt naming the model that did
-      # not resolve. That is the documented "the change still lands" outcome — the
-      # warning is the only trace, and this pins it.
+      # `:generating` by the time the notice is announced. Before #254 that meant
+      # the notice could not land at all; now it queues as a `:runtime` entry and
+      # the next boundary delivers it.
       agent_name = "queued-repair-#{System.unique_integer([:positive])}"
 
       # The ghost model cannot resolve (that is the state under test); the repair
@@ -200,35 +199,19 @@ defmodule Nest.Agents.Agent.ModelNoticeTest do
         1_000
       )
 
-      # The delivered turn's answer, so it ends cleanly instead of failing on the
-      # test config's null HTTP adapter.
+      # Two scripted answers: the queued message's turn, then the turn the
+      # queued notice starts.
       MockClient.start_link(pid)
       MockClient.put_pending(pid, {:text, "Done"})
+      MockClient.put_pending(pid, {:text, "Noted."})
 
-      log =
-        ExUnit.CaptureLog.capture_log(fn ->
-          :ok =
-            Agents.change_model(current_space_id(), agent_name, %{
-              name: "claude-3-opus-20240229",
-              provider: "anthropic-provider"
-            })
-        end)
+      :ok =
+        Agents.change_model(current_space_id(), agent_name, %{
+          name: "claude-3-opus-20240229",
+          provider: "anthropic-provider"
+        })
 
-      # The status is the point: the machine was `:generating`, so the notice's
-      # `:idle`-only arm could not match.
-      assert log =~ "model change not announced on agent #{inspect(agent_name)} (:streaming)"
-
-      # The drain really started a turn — which is what makes the machine
-      # `:generating` when the notice is settled — and the turn finished. The idle
-      # frame *before* the streaming one is the `{:unblocked}` rest's own, so the
-      # streaming frame is the premise and the idle after it is the turn's end.
-      assert_receive {:chat_status, %{status: "streaming"}}, 1_000
-      assert_receive {:chat_status, %{status: "idle"}}, 1_000
-
-      assert Enum.any?(Agent.get_messages(pid), &(row_text(&1) =~ "wake up"))
-
-      # The change itself landed, and nothing in the transcript describes it: the
-      # agent is left with a prompt naming the model that did not resolve.
+      # The change landed and the agent answered the queued message.
       {:ok, row} = Persistence.fetch_agent(current_space_id(), agent_name)
 
       assert row.model == %{
@@ -236,7 +219,21 @@ defmodule Nest.Agents.Agent.ModelNoticeTest do
                "provider" => "anthropic-provider"
              }
 
-      refute Enum.any?(Agent.get_messages(pid), &(row_text(&1) =~ "Your model changed."))
+      assert Enum.any?(Agent.get_messages(pid), &(row_text(&1) =~ "wake up"))
+
+      # The turn ends at the boundary where the queued notice is delivered; the
+      # idle frame lands after the appends, so the transcript already holds it.
+      assert_receive {:chat_status, %{status: "idle"}}, 1_000
+
+      # The notice landed as a single user row carrying the runtime header and
+      # the new facts.
+      notice = Enum.find(Agent.get_messages(pid), &(row_text(&1) =~ "Your model changed."))
+      assert notice, "the queued model notice was never delivered"
+      assert row_text(notice) =~ "[From nest runtime | mode: "
+      assert row_text(notice) =~ ~s("claude-3-opus-20240229")
+
+      # No synthetic acknowledgement row was added: the queued notice is one row.
+      refute Enum.any?(Agent.get_messages(pid), &(row_text(&1) =~ "Model change confirmed."))
     end
   end
 

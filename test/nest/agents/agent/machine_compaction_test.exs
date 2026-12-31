@@ -220,6 +220,38 @@ defmodule MachineCompactionTest do
       refute Enum.any?(blocked_actions, &match?({:append_many, _}, &1))
     end
 
+    # Limitation (issue #254, `ModelHandler.queue_model_notice/2`): a model edit
+    # while the compaction is in flight does not touch the staged entry (the
+    # machine is the only transition authority), so the staged notice lands with
+    # the facts as of the *staging* edit, and the queued latest notice is drained
+    # right after, at the resume. This pins that resume ordering.
+    test "a compaction carrying a staged model notice resumes it and then drains a newer queued notice" do
+      messages = near_limit_conversation()
+      size = ConversationSize.size(messages)
+      staged_facts = model_facts()
+
+      staged = notice_step(messages, size + 4_000, {:model_notice, staged_facts})
+
+      assert {:compaction, nil, ^staged_facts} = staged.entry
+
+      # A newer edit queued a notice while the compaction was in flight: the
+      # staged entry still holds the old facts, and the queued entry the latest.
+      queued = %{staged | work: %{staged.work | ctx: Map.put(staged.work.ctx, :inbox_count, 1)}}
+
+      {:ok, actions, resumed} = Machine.Compaction.resume(queued)
+
+      assert resumed.phase == :idle
+      assert resumed.entry == nil
+      assert {:append_many, [notice_row, _ack_row]} = List.keyfind(actions, :append_many, 0)
+      assert {:user, %{parts: [%Part.Text{text: notice}]}} = notice_row
+      assert notice =~ ~s(Your model changed. It is now "m".)
+
+      # The resume's `{:drain_inbox}` is what picks the newer queued notice up
+      # next: `resume_notice/2` always emits it (the drain is a no-op on an
+      # empty queue), so the ordering pin is the action's presence here.
+      assert {:drain_inbox} in actions
+    end
+
     test "the compaction that carries the notice appends it, and one that does not resumes its reply" do
       # The notice is the compaction *entry's*, so the branch is decided by the
       # entry and not by a slot some other turn could have filled. Both halves

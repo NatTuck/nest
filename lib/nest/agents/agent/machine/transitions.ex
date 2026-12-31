@@ -98,12 +98,26 @@ defmodule Nest.Agents.Agent.Machine.Transitions do
   # blocked and phase clause; the entry is cleared here, so the ref answers once.
   # `delivery_actions/2` adds the drain an already-idle machine needs.
   def do_step(%{work: %{backgrounded: backgrounded}} = m, {:tool_results, ref, results})
-      when is_map_key(backgrounded, ref),
-      do:
-        {:ok,
-         Backgrounding.delivery_actions(m, [
-           {:deliver_backgrounded, ref, {:results, results}, Backgrounding.fulfilled_ids(results)}
-         ]), Backgrounding.clear(m, [ref])}
+      when is_map_key(backgrounded, ref) do
+    # A wait tool's result that arrives *late* — the batch was backgrounded
+    # while the call was registering its watch — takes this route and never
+    # reaches `WaitRest.step/2`, which is the only other place the
+    # `work.awaiting_watch` marker is set. Without it the turn could finalize
+    # `:clean` and report completion to a tree parent while the watch is still
+    # outstanding. Setting it here is the smaller and more correct fix than
+    # refusing to background a wait batch at all: backgrounding one is what
+    # the batch-start deferral (issue #103) relies on to deliver a message
+    # queued before the wait batch existed (`WaitTurnTest`).
+    machine =
+      if WaitRest.waiting?(results),
+        do: %{m | work: %{m.work | awaiting_watch: true}},
+        else: m
+
+    {:ok,
+     Backgrounding.delivery_actions(m, [
+       {:deliver_backgrounded, ref, {:results, results}, Backgrounding.fulfilled_ids(results)}
+     ]), Backgrounding.clear(machine, [ref])}
+  end
 
   # A backgrounded worker that dies is not the `active_worker` (it was moved out
   # when the batch was backgrounded), so it must be resolved here before either

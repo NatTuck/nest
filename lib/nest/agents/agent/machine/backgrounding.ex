@@ -140,15 +140,25 @@ defmodule Nest.Agents.Agent.Machine.Backgrounding do
       else: []
   end
 
-  # A queued `:runtime` entry is the runtime's own outcome, not an instruction:
-  # it waits for the boundary that drains it (`Boundary.drain?/1`) instead of
-  # backgrounding a batch to make a landing place for itself. Firing here for a
-  # notice is issue #161 — it kept the agent a batch behind, one synthetic pair
-  # per tool call, for as long as the chain continued.
+  # Whether the queued messages include one the agent has to answer.
+  #
+  # A `:runtime` entry is the runtime's own outcome, not an instruction: a
+  # notice-only queue waits for the boundary that drains it
+  # (`Boundary.drain?/1`) instead of backgrounding a batch to make a landing
+  # place for itself. Firing here for a notice is issue #161 — it kept the agent
+  # a batch behind, one synthetic pair per tool call, for as long as the chain
+  # continued.
+  #
+  # The question is about the *whole queue*, not its head (issue #251): a
+  # notice that landed first must not suppress preemption for a real note
+  # queued behind it — that note would wait the full batch, which is the stuck
+  # note #251 reports. `Turn.build_ctx/2` sets `inbox_preempts` from
+  # `Enum.any?(entries, &(&1.kind != :runtime))`; the head's kind is still
+  # carried for `Boundary.deliverable?/1`.
   #
   # Anything the context cannot name preempts, exactly as it always did: every
-  # producer that predates `inbox_head_kind`, and every hand-built fixture.
-  defp preempts?(%{work: %{ctx: ctx}}), do: ctx[:inbox_head_kind] != :runtime
+  # producer that predates the field, and every hand-built fixture.
+  defp preempts?(%{work: %{ctx: ctx}}), do: ctx[:inbox_preempts] != false
 
   @doc """
   The transition: background the batch and continue the turn with the

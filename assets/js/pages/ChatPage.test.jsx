@@ -2403,14 +2403,6 @@ describe("ChatPage model picker (model_missing recovery)", () => {
   });
 
   it("calls editAgent when the user saves", () => {
-    mocks.editAgent.mockImplementation(
-      (_name, _spaceId, _model, _maxToolCalls, _onOk, onError) => {
-        // Simulate the server error reply so the
-        // `setChangeModelError` branch runs end-to-end.
-        if (onError) onError({ reason: "agent_busy" });
-      },
-    );
-
     mockAgentsCache = {
       "test-agent": {
         status: "connected",
@@ -2437,12 +2429,6 @@ describe("ChatPage model picker (model_missing recovery)", () => {
       undefined,
       expect.any(Function),
     );
-
-    // The agent_busy error reason surfaces the user-friendly
-    // message inline.
-    expect(
-      screen.getByText(/agent is busy.*wait for the current chat to finish/i),
-    ).toBeInTheDocument();
   });
 
   it("surfaces each edit-agent error reason inline", () => {

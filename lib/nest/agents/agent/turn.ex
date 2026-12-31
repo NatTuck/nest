@@ -509,22 +509,30 @@ defmodule Nest.Agents.Agent.Turn do
       # is delivered at the turn boundary (issue #15).
       inbox_count: length(state.live.inbox),
       # The head's kind, so the machine can tell the runtime's own outcome from a
-      # message it has to answer (issue #161): a `:runtime` notice waits for the
-      # boundary instead of preempting a batch, and can be delivered on a tail a
-      # message cannot.
+      # message it has to answer (issue #161): a `:runtime` notice can be
+      # delivered on a tail a message cannot (`Boundary.deliverable?/1`).
       inbox_head_kind: inbox_head_kind(state.live.inbox),
+      # Whether the *whole* queue holds a message the agent has to answer, as
+      # opposed to a notice-only queue of `:runtime` entries (issue #251). A
+      # `:runtime` notice at the head must not suppress preemption for a real
+      # note behind it, so `Backgrounding.preempts?/1` reads this flag rather
+      # than the head's kind.
+      inbox_preempts: inbox_preempts(state.live.inbox),
       vocation: state.vocation,
       depth: state.depth
     }
   end
 
-  # The queued head's kind, for the two machine decisions that have to tell the
-  # runtime's own outcome from a message to answer (issue #161). `nil` for an
-  # empty queue, and `nil` for an entry that carries no `:kind` — read by both
-  # decisions as "not a notice", which is the meaning they had before the field
-  # existed.
+  # The queued head's kind, for `Boundary.deliverable?/1` (issue #161). `nil`
+  # for an empty queue, and `nil` for an entry that carries no `:kind` — read
+  # as "not a notice", which is the meaning it had before the field existed.
   defp inbox_head_kind([head | _rest]), do: Map.get(head, :kind)
   defp inbox_head_kind(_empty), do: nil
+
+  # Whether any queued entry is a note the agent has to answer rather than a
+  # `:runtime` notice (issue #251). The empty queue is `false`, which is safe:
+  # every reader checks `inbox_count` first.
+  defp inbox_preempts(entries), do: Enum.any?(entries, &(Map.get(&1, :kind) != :runtime))
 
   defp put_machine(state, machine), do: %{state | live: %{state.live | machine: machine}}
 end

@@ -58,6 +58,23 @@ defmodule Nest.Agents.Agent.BackgroundedTest do
                  "Your backgrounded command (second) finished. Its result:\n\ntwo"
     end
 
+    test "a wait tool's still-waiting result says so rather than 'finished'" do
+      # A late `state: "waiting"` result reaches the backgrounded notice when
+      # its batch was backgrounded (issue #251); the watch is still outstanding,
+      # so the prose must not claim the call finished.
+      outcome = {:results, [%{name: "agents-wait", content: "Watching bob.", state: "waiting"}]}
+
+      assert Backgrounded.parts(outcome) == [
+               {:text,
+                "Your backgrounded tool call (agents-wait) registered a watch and is " <>
+                  "still waiting. Its result so far:\n\n"},
+               {:output, "Watching bob."}
+             ]
+
+      assert Backgrounded.notice(outcome) =~ "is still waiting"
+      refute Backgrounded.notice(outcome) =~ "finished"
+    end
+
     test "a worker's death is one prose segment: there is no output to show" do
       outcome = {:worker_down, :killed}
 

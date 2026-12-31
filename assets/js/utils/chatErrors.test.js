@@ -54,7 +54,6 @@ describe("getStatusLabel", () => {
 
 describe("describeEditError", () => {
   it("maps known reasons to friendly messages", () => {
-    expect(describeEditError({ reason: "agent_busy" })).toMatch(/busy/i);
     expect(describeEditError({ reason: "invalid_model" })).toMatch(/model/i);
     expect(describeEditError({ reason: "context_overflow" })).toMatch(
       /compact/i,

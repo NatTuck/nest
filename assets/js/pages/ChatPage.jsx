@@ -676,8 +676,8 @@ export function ChatPage() {
           `applyAgentModelUpdate` propagates into the cache
           and `agents` list. If the new model fails to
           resolve (provider removed, etc.) the server
-          replies `agent_busy` or `invalid_model` and we
-          surface the message inline below the picker. */}
+          replies `invalid_model` and we surface the message
+          inline below the picker. */}
         <AgentEditModal
           open={modelPickerOpen}
           onClose={() => setModelPickerOpen(false)}

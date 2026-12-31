@@ -42,7 +42,7 @@ defmodule NestWeb.ErrorPayloadTest do
     # A caller that already has the code keeps its spelling — `:not_found` is
     # `"agent_not_found"` on the agent channel, and a binary is that spelling.
     assert ErrorPayload.from_reason("agent_not_found") == %{"reason" => "agent_not_found"}
-    assert ErrorPayload.from_reason(:agent_busy) == %{"reason" => "agent_busy"}
+    assert ErrorPayload.from_reason(:invalid_model) == %{"reason" => "invalid_model"}
   end
 
   test "answers a tagged reason of any arity with the tag, and logs the detail" do

@@ -31,9 +31,6 @@ defmodule NestWeb.LobbyChannel.AgentErrors do
   @doc false
   def change_model_payload(name, reason) do
     case reason do
-      :agent_busy ->
-        {:error, %{"reason" => "agent_busy"}}
-
       # A refusal that carries its own explanation. The reasoning-effort one
       # names the level that could not be sent and the levels that would work, so
       # the code alone is not actionable — and a user's own level choice is not a
@@ -59,18 +56,9 @@ defmodule NestWeb.LobbyChannel.AgentErrors do
   # they are answered.
   @verbatim_reasons [:config_file_not_regular, :invalid_effort]
 
-  # The edit path's refusals whose reply code is the reason's own name. One
-  # entry, and deliberately not the workspace trio `@simple_reasons` carries:
-  # `edit_agent` takes no workspace, so it cannot produce one — a workspace is a
-  # *space* property, edited through `edit_space` (`edit_space_payload/1`).
-  @edit_simple [:agent_busy]
-
   @doc false
   def edit_payload(name, reason) do
     case reason do
-      simple when simple in @edit_simple ->
-        {:error, %{"reason" => to_string(simple)}}
-
       {:invalid_model, _} ->
         {:error, %{"reason" => "invalid_model"}}
 

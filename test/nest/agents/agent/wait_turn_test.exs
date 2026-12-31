@@ -433,7 +433,7 @@ defmodule Nest.Agents.Agent.WaitTurnTest do
       # own result follows it as a message, which is what this test pins.
       :ok = Agent.chat(pid, "queued while busy")
 
-      notice = await_delivery("Your backgrounded command (agents-wait)")
+      notice = await_delivery("Your backgrounded tool call (agents-wait)")
       assert notice =~ "Watching (you will be notified): bob"
 
       await_idle(pid)
