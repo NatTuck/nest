@@ -2407,7 +2407,7 @@ describe("ChatPage model picker (model_missing recovery)", () => {
       (_name, _spaceId, _model, _maxToolCalls, _onOk, onError) => {
         // Simulate the server error reply so the
         // `setChangeModelError` branch runs end-to-end.
-        if (onError) onError({ reason: "agent_busy" });
+        if (onError) onError({ reason: "invalid_model" });
       },
     );
 
@@ -2438,10 +2438,10 @@ describe("ChatPage model picker (model_missing recovery)", () => {
       expect.any(Function),
     );
 
-    // The agent_busy error reason surfaces the user-friendly
+    // The invalid_model error reason surfaces the user-friendly
     // message inline.
     expect(
-      screen.getByText(/agent is busy.*wait for the current chat to finish/i),
+      screen.getByText(/isn't configured on the server/i),
     ).toBeInTheDocument();
   });
 

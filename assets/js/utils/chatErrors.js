@@ -89,8 +89,6 @@ export function describeEditError(err) {
   if (workspace) return workspace;
 
   switch (reason) {
-    case "agent_busy":
-      return "Agent is busy. Wait for the current chat to finish before editing.";
     case "invalid_model":
       return "That model isn't configured on the server.";
     case "invalid_max_tool_calls":

@@ -325,9 +325,6 @@ defmodule NestWeb.AgentChannel do
       :ok ->
         {:reply, {:ok, %{}}, socket}
 
-      {:error, :agent_busy} ->
-        {:reply, {:error, %{"reason" => "agent_busy"}}, socket}
-
       {:error, {:invalid_model, _reason}} ->
         {:reply, {:error, %{"reason" => "invalid_model"}}, socket}
 

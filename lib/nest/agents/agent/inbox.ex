@@ -23,7 +23,8 @@ defmodule Nest.Agents.Agent.Inbox do
   `fulfilled_ids` (the tool-call ids a
   backgrounded batch's result answers, issue #36), empty for other producers,
   and `parts` (the segment split of `content` a backgrounded batch's notice
-  carries, `nil` for every other producer — see `enqueue_runtime/3`).
+  carries, `nil` for every other producer — see `enqueue_runtime/3`). A queued
+  model-change notice (issue #254) carries internal `notice: :model`.
 
   ## Kinds
 
@@ -138,6 +139,7 @@ defmodule Nest.Agents.Agent.Inbox do
   alias Nest.Agents.Agent
   alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Inbox.Delivery
+  alias Nest.Agents.Agent.Inbox.Loss
   alias Nest.Agents.Agent.Inbox.Render
   alias Nest.Agents.Agent.Machine
   alias Nest.Agents.Agent.Timeline
@@ -145,8 +147,6 @@ defmodule Nest.Agents.Agent.Inbox do
   alias Nest.Agents.Agent.Turn.Backgrounded
   alias Nest.Agents.Agent.Watch
   alias Nest.Messages.Segment
-
-  require Logger
 
   # Statuses during which an incoming message must queue rather than
   # start a turn. `Machine.status_for/1` maps `:stopping` to `:streaming`,
@@ -172,15 +172,16 @@ defmodule Nest.Agents.Agent.Inbox do
   @type kind :: :agent | :user | :query | :runtime
 
   @type entry :: %{
-          id: String.t(),
-          from: String.t() | nil,
-          content: String.t(),
-          timestamp: DateTime.t(),
-          kind: kind(),
-          mode: String.t() | nil,
-          source: :composed | :synthesized | false,
-          fulfilled_ids: [String.t()],
-          parts: [Segment.t()] | nil
+          required(:id) => String.t(),
+          required(:from) => String.t() | nil,
+          required(:content) => String.t(),
+          required(:timestamp) => DateTime.t(),
+          required(:kind) => kind(),
+          required(:mode) => String.t() | nil,
+          required(:source) => :composed | :synthesized | false,
+          required(:fulfilled_ids) => [String.t()],
+          required(:parts) => [Segment.t()] | nil,
+          optional(:notice) => :model
         }
 
   @doc """
@@ -480,50 +481,48 @@ defmodule Nest.Agents.Agent.Inbox do
   end
 
   @doc """
+  Queue a model-change notice as one `:runtime` entry (issue #254).
+
+  `body` is the notice text without the runtime header (the drain adds it at
+  render time); a still-queued notice is replaced, so the queue carries the
+  latest facts and not two notices.
+  """
+  @spec enqueue_model_notice(Agent.t(), String.t()) :: Agent.t()
+  def enqueue_model_notice(state, body) do
+    state = drop_queued_model_notice(state)
+    {state, entry} = put_entry(state, nil, body, :runtime, nil)
+    entry = Map.put(entry, :notice, :model)
+    inbox = List.replace_at(state.live.inbox, -1, entry)
+    state = broadcast_append(%{state | live: %{state.live | inbox: inbox}}, [entry])
+
+    record_inbox(state, :enqueued, nil, :runtime, body,
+      count: length(state.live.inbox),
+      disposition: :queued
+    )
+
+    state
+  end
+
+  defp drop_queued_model_notice(state) do
+    case Enum.find(state.live.inbox, &(Map.get(&1, :notice) == :model)) do
+      nil ->
+        state
+
+      entry ->
+        state = %{state | live: %{state.live | inbox: List.delete(state.live.inbox, entry)}}
+        broadcast_remove(state, [entry.id])
+    end
+  end
+
+  @doc """
   Log the reply obligations this agent loses with its process.
 
-  Two kinds of loss, both in-process state that goes away with the process:
-
-    * a **debt** (`Machine.owed_replies`) — a query that was delivered, so the
-      requester is owed an answer and its `agents-wait` simply times out;
-    * a **queued `:query` entry** — a query that was never delivered, so it set
-      no debt at all (issue #31 §1.3: the obligation is incurred at delivery)
-      and no give-up will ever fire for it. The requester waits for an answer
-      that cannot come, and this warning is the only trace of it.
-
-  A stop — an archive, a reload, a crash, a supervisor shutdown — is the
-  accepted disposition for a process that is going away (issue #31 decision
-  12), but the server log must show what went with it.
+  The wording and the two kinds of loss live in `Nest.Agents.Agent.Inbox.Loss`
+  (it keeps this module under the credo line cap); this delegate keeps `Inbox`
+  the one public surface a shutdown caller reaches for.
   """
   @spec log_lost_replies(Agent.t()) :: :ok
-  def log_lost_replies(state) do
-    warn_unpaid_replies(state, Machine.owed_senders(state.live.machine))
-    warn_queued_queries(state, queued_query_senders(state))
-  end
-
-  defp warn_unpaid_replies(_state, []), do: :ok
-
-  defp warn_unpaid_replies(state, senders) do
-    Logger.warning(
-      "[agent:#{state.name}] stopping with unpaid replies to #{inspect(senders)}: " <>
-        "the obligation is in-process state and is lost"
-    )
-  end
-
-  defp warn_queued_queries(_state, []), do: :ok
-
-  defp warn_queued_queries(state, senders) do
-    Logger.warning(
-      "[agent:#{state.name}] stopping with undelivered queued queries from " <>
-        "#{inspect(senders)}: the queue is in-process state and is lost"
-    )
-  end
-
-  # One name per requester with a query still queued (a sender that queued two
-  # has one loss), sorted so the line is stable.
-  defp queued_query_senders(state) do
-    state.live.inbox |> query_senders() |> Enum.uniq() |> Enum.sort()
-  end
+  defdelegate log_lost_replies(state), to: Loss
 
   @doc """
   JSON-safe view of the queued entries, for the wire (channel/status)

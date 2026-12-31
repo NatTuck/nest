@@ -106,7 +106,6 @@ defmodule NestWeb.LobbyChannel.AgentErrorsTest do
   describe "change_model_payload/2 and edit_payload/2" do
     test "name each refusal the agent edit can produce" do
       for {reason, code} <- [
-            {:agent_busy, "agent_busy"},
             {{:invalid_model, "ghost"}, "invalid_model"},
             {:not_found, "not_found"}
           ] do
@@ -114,7 +113,6 @@ defmodule NestWeb.LobbyChannel.AgentErrorsTest do
       end
 
       for {reason, code} <- [
-            {:agent_busy, "agent_busy"},
             {{:invalid_model, "ghost"}, "invalid_model"},
             {:context_overflow, "context_overflow"},
             {:not_found, "not_found"}

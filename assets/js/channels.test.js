@@ -1771,7 +1771,7 @@ describe("channels", () => {
       });
 
       setNextPushResult("lobby", "change_model", {
-        error: { reason: "agent_busy" },
+        error: { reason: "invalid_model" },
       });
 
       let captured = null;
@@ -1788,7 +1788,7 @@ describe("channels", () => {
       await vi.waitFor(() => {
         assert.notStrictEqual(captured, null);
       });
-      assert.deepStrictEqual(captured, { reason: "agent_busy" });
+      assert.deepStrictEqual(captured, { reason: "invalid_model" });
     });
 
     it("invokes onOk on a successful change", async () => {
@@ -1897,7 +1897,7 @@ describe("channels", () => {
       await vi.waitFor(() => true);
 
       setNextPushResult("lobby", "edit_agent", {
-        error: { reason: "agent_busy" },
+        error: { reason: "invalid_model" },
       });
       let captured = null;
       editAgent(
@@ -1914,7 +1914,7 @@ describe("channels", () => {
       await vi.waitFor(() => {
         assert.notStrictEqual(captured, null);
       });
-      assert.deepStrictEqual(captured, { reason: "agent_busy" });
+      assert.deepStrictEqual(captured, { reason: "invalid_model" });
     });
 
     it("invokes onOk on a successful edit", async () => {

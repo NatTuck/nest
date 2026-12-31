@@ -5,9 +5,12 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
   Extracted from `Nest.Agents.Agent.IntrospectionHandler`
   so the parent module stays under the credo 500-line cap,
-  and so the model-change flow's "refuse while busy →
-  validate → persist → mutate state → broadcast" sequence
-  lives in one place.
+  and so the model-change flow's "validate → persist →
+  mutate state → announce → broadcast" sequence lives in one
+  place. An edit is accepted in **every** status (issue #254):
+  the state mutation applies at once, and the notice is either
+  settled into the transcript (when idle) or queued like any
+  other message (when busy or blocked).
 
   The handler is dispatched from `Nest.Agents.Agent.handle_call/3`'s
   catch-all (which forwards to `IntrospectionHandler.handle/3`)
@@ -26,6 +29,26 @@ defmodule Nest.Agents.Agent.ModelHandler do
   so two edits in a row cannot leave the agent holding a partial picture — and it
   is emitted only when one of them actually moved: `edit_agent` also carries the
   thinking level, which the prompt says nothing about.
+
+  ## Idle vs busy (issue #254)
+
+  An edit is allowed at any time. The *state* mutation (model, client config,
+  context limit, tool-call cap) applies immediately in every status; what differs
+  is how the notice reaches the transcript:
+
+    * **idle** (including a `:model_missing` agent the edit repaired) — the
+      existing `{:model_notice, facts}` settle appends the user/assistant pair,
+      stages a compaction when the pair needs one, or blocks on overflow;
+    * **busy or blocked** — the notice is queued as one `:runtime` inbox entry
+      (its body, without the header — the drain adds `[From nest runtime | mode:
+      M]`) and delivered by the ordinary drain at the next boundary: after the
+      tool batch, at a compaction resume, or when a blocked phase unblocks. A
+      second edit while a notice is still queued replaces it, so the queue holds
+      the latest facts rather than two notices.
+
+  A queued notice is a single user row, not a pair: the drain has no synthetic
+  acknowledgement to add, and on a `tool`/`user` tail the existing live repair
+  bridge already inserts the one row alternation needs.
 
   The same pair announces a change to the effective **tool-call cap** (#252):
   the prompt's budget sentence states the number, is composed once and is never
@@ -49,6 +72,7 @@ defmodule Nest.Agents.Agent.ModelHandler do
   alias Nest.Agents.Agent
   alias Nest.Agents.Agent.Broadcasts
   alias Nest.Agents.Agent.Config
+  alias Nest.Agents.Agent.Inbox
   alias Nest.Agents.Agent.Init
   alias Nest.Agents.Agent.Machine
   alias Nest.Agents.Agent.NoticeDelivery
@@ -154,27 +178,30 @@ defmodule Nest.Agents.Agent.ModelHandler do
   in the rows a settle added.
   """
   @spec notice_text(facts(), String.t()) :: String.t()
-  def notice_text(facts, mode), do: Header.put(body(facts), :runtime, mode)
+  def notice_text(facts, mode), do: Header.put(notice_body(facts), :runtime, mode)
 
-  # Which facts a notice is about. A hand-built facts map (the machine tests,
-  # `Compaction.resume_notice/2`'s fixtures) carries no `:changed` and means
-  # "the model", which is what the notice was before the cap existed.
-  defp changed(%{changed: changed}) when is_list(changed), do: changed
-  defp changed(_facts), do: [:model]
+  @doc """
+  The notice's body, without the runtime header.
 
-  # Current facts, no meta-commentary — the same voice as the space-environment
-  # notice. The verdict sentence and the budget arithmetic are the prompt's own
-  # (`SystemPrompt.model_verdict_sentence/1`, `SystemPrompt.working_budget/1`), so
-  # a notice and a prompt can never state different things about the same model:
-  # the limit is the number the agent budgets against, so a stale one is the whole
-  # reason this sentence exists.
-  defp body(facts) do
+  The header is applied when the message is built: by `notice_text/2` for the
+  idle pair, and by the drain's `Inbox.Render.entry_parts/2` for a queued
+  `:runtime` entry (issue #254). One body, so the two paths cannot state
+  different facts.
+  """
+  @spec notice_body(facts()) :: String.t()
+  def notice_body(facts) do
     facts
     |> changed()
     |> Enum.map(&section(&1, facts))
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" ")
   end
+
+  # Which facts a notice is about. A hand-built facts map (the machine tests,
+  # `Compaction.resume_notice/2`'s fixtures) carries no `:changed` and means
+  # "the model", which is what the notice was before the cap existed.
+  defp changed(%{changed: changed}) when is_list(changed), do: changed
+  defp changed(_facts), do: [:model]
 
   defp section(:model, %{model: name, verdict: verdict, context_limit: limit}) do
     {reserve, effective} = SystemPrompt.working_budget(limit)
@@ -197,10 +224,12 @@ defmodule Nest.Agents.Agent.ModelHandler do
   Change the agent's resolved LLM client (`client_config`)
   and persisted `model` map.
 
-  Allowed only in `:idle` and `:model_missing` states;
-  rejects while the agent is streaming, executing tools, or
-  in any other status (mid-stream model switches would
-  silently break in-flight tool pairing and stream bookkeeping).
+  Accepted in every status (issue #254). The in-flight turn keeps
+  the context it captured — a running request and its tool
+  closures are not rebuilt — and the next `Turn.prepare/1` picks
+  up the new model, limit and cap. The notice goes into the
+  transcript when idle, or queues as a `:runtime` entry when busy
+  or blocked.
 
   Resolves a fresh `ClientConfig` via
   `Config.create_client_config/1`, persists the new `model`
@@ -226,15 +255,10 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
   def handle({:edit_agent, new_model, opts}, _from, state)
       when is_map(new_model) and is_list(opts) do
-    cond do
-      Machine.status_for(state.live.machine) not in [:idle, :model_missing] ->
-        {:reply, {:error, :agent_busy}, state}
-
-      not valid_max_tool_calls_opt?(opts) ->
-        {:reply, {:error, {:invalid_max_tool_calls, Keyword.get(opts, :max_tool_calls)}}, state}
-
-      true ->
-        perform_set_model(state, new_model, opts)
+    if valid_max_tool_calls_opt?(opts) do
+      perform_set_model(state, new_model, opts)
+    else
+      {:reply, {:error, {:invalid_max_tool_calls, Keyword.get(opts, :max_tool_calls)}}, state}
     end
   end
 
@@ -338,14 +362,25 @@ defmodule Nest.Agents.Agent.ModelHandler do
   # then announce the status. `Turn.settle/2` broadcasts when the status
   # changes; when the agent was already idle the status is unchanged, so
   # we broadcast explicitly to push the new model to subscribers.
+  #
+  # Only `:model_missing` is unblocked by an edit (issue #254): the other
+  # blocked phases (`:context_overflow`, `:llm_failed`, `:compaction_failed`,
+  # `:needs_repair`, `:compaction_loop_detected`) have their own exits, and an
+  # edit must not unstick them as a side effect. For those the machine is left
+  # alone and the status broadcast pushes the new model, limit and cap.
   defp unblock_and_announce(state, old_status) do
-    {:ok, state} = Turn.settle(state, {:unblocked})
+    state = if old_status == :model_missing, do: settle_unblocked(state), else: state
 
     if Machine.status_for(state.live.machine) == old_status do
       Broadcasts.status(state)
     end
 
     announce_pending_space_notice(state)
+  end
+
+  defp settle_unblocked(state) do
+    {:ok, settled} = Turn.settle(state, {:unblocked})
+    settled
   end
 
   # A `:model_missing` agent was blocked *at start*, so the start path's notice
@@ -376,6 +411,17 @@ defmodule Nest.Agents.Agent.ModelHandler do
   defp announce_model_change(state, _old_facts, %{changed: []}), do: state
 
   defp announce_model_change(state, _old_facts, new_facts) do
+    if Machine.status_for(state.live.machine) == :idle do
+      settle_model_notice(state, new_facts)
+    else
+      queue_model_notice(state, new_facts)
+    end
+  end
+
+  # The idle path: the `:idle`-only `{:model_notice, …}` settle appends the
+  # user/assistant pair, stages a compaction when the pair needs one, or blocks
+  # on overflow.
+  defp settle_model_notice(state, new_facts) do
     {:ok, settled} = Turn.settle(state, {:model_notice, new_facts})
 
     case NoticeDelivery.outcome(state, settled, notice_text(new_facts, state.live.mode)) do
@@ -397,6 +443,22 @@ defmodule Nest.Agents.Agent.ModelHandler do
 
         settled
     end
+  end
+
+  # The busy / blocked path (issue #254): the notice queues as one `:runtime`
+  # inbox entry and the ordinary drain delivers it at the next boundary. The
+  # entry holds the body only — the drain adds the `[From nest runtime | mode:
+  # M]` header at render time, exactly as for any other queued entry — and a
+  # second edit replaces a notice still in the queue rather than adding one.
+  #
+  # A `:compacting` agent whose machine entry carries a staged model notice is
+  # left alone: the machine is the only transition authority, and the staged
+  # notice lands when that compaction commits. The queued notice is drained
+  # right after, at the resume, so the agent ends with the latest facts.
+  defp queue_model_notice(state, new_facts) do
+    state
+    |> Inbox.enqueue_model_notice(notice_body(new_facts))
+    |> Turn.drain_if_idle()
   end
 
   # Mutate the state for a new model/client and, when the edit named one, a new
