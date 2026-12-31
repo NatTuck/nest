@@ -440,7 +440,7 @@ defmodule Nest.Tools do
         "Stop and archive sub-agents in this space. The archived agents are no " <>
           "longer listed or queryable. Use this to clean up specialists you no " <>
           "longer need. Pass one name, or a list of names to archive several in " <>
-          "a single call.",
+          "a single call. Warning: Archiving an agent deletes its private /tmp space.",
       parameters_schema: %{
         "type" => "object",
         "properties" => %{
