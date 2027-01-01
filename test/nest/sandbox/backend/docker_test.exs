@@ -302,10 +302,19 @@ defmodule Nest.Sandbox.Backend.DockerTest do
       [[mount]]
       path = "/dev/dri"
       mode = "dev"
+
+      [[mount]]
+      path = "data"
+      mode = "rw"
       """)
 
       binds = Docker.container_binds(mounts(ws))
+
       refute Enum.any?(binds, fn {_source, _dest, mode} -> mode == :dev end)
+      # The `rw` mount in the same .nest is still bound (a control, so a broken
+      # bind list cannot satisfy the refutation above by dropping everything).
+      dests = Enum.map(binds, fn {_source, dest, _mode} -> dest end)
+      assert FSPath.canonical(Path.join(ws, "data")) in dests
     end
 
     test ~s(refuses a `mode = "tmp"` .nest mount, by name, and says the way out) do

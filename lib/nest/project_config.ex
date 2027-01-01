@@ -21,7 +21,8 @@ defmodule Nest.ProjectConfig do
       nodes under it (e.g. `/dev/dri`) can be opened. A plain `"rw"` bind is
       mounted `nodev`, which makes a device node unusable (`EACCES`), so a GPU
       or other accelerator needs this mode. Only the `bwrap` backend supports
-      it; a `docker` space refuses it by name.
+      it; a `docker` space refuses it by name, and a `"none"` space ignores it
+      (it has no sandbox, and the host's devices are already visible).
     * `"tmp"` — bind a directory under the agent's scratch dir (the
       agent's own sub-directory of the space scratch dir) at `path`.
       On a `bwrap` space the backing directory is a host directory, so
@@ -507,8 +508,10 @@ defmodule Nest.ProjectConfig do
   The two are not the same kind of path. A `tmp` source is Nest's own
   (`<scratch>/project/<slug>`, from `source_for/2`) and is bound **read-write**
   into the agent's sandbox, so it is created through `Nest.FileModes`. An `rw`
-  destination is a path the user named in `.nest`, so it is only created — its
-  mode is whoever named it to decide.
+  or `dev` destination is a path the user named in `.nest`, so it is only
+  created — its mode is whoever named it to decide. (`dev` with `create = true`
+  `mkdir_p`s the destination too: a device mount's source is its dest, and the
+  directory may need to exist before bwrap can bind it.)
   """
   @spec ensure_dirs(map()) :: :ok
   def ensure_dirs(caps) do
@@ -516,7 +519,7 @@ defmodule Nest.ProjectConfig do
       %{"mode" => "tmp", "source" => source} when is_binary(source) ->
         FileModes.mkdir_p!(source)
 
-      %{"mode" => "rw", "create" => true, "dest" => dest} ->
+      %{"mode" => mode, "create" => true, "dest" => dest} when mode in ["rw", "dev"] ->
         File.mkdir_p!(dest)
 
       _ ->
@@ -581,7 +584,7 @@ defmodule Nest.ProjectConfig do
     do: "- read-write access to #{dest}"
 
   defp render_mount(%{"dest" => dest, "mode" => "dev"}),
-    do: "- device access to #{dest} (bwrap sandboxes only)"
+    do: "- read-write device access to #{dest} (bwrap sandboxes only)"
 
   defp render_mount(%{"dest" => dest, "mode" => "tmp"}),
     do: "- #{dest} backed by a scratch directory under the agent /tmp"

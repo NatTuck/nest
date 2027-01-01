@@ -612,6 +612,9 @@ defmodule Nest.Sandbox.Backend.Docker do
     [{stage_dir(mounts), Paths.docker_stage_dir_sandbox(), :ro}]
   end
 
+  # No `:dev` clause on purpose: a `mode = "dev"` spec is dropped from the
+  # container's binds by `Binds.container_specs/1`, and that drop is load-bearing
+  # here — a `:dev` spec reaching `bind_args/1` would raise `FunctionClauseError`.
   defp mode_name(:rw), do: "rw"
   defp mode_name(:ro), do: "ro"
 

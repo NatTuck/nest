@@ -410,13 +410,15 @@ defmodule Nest.ProjectConfigTest do
   end
 
   describe "ensure_dirs/1" do
-    test "the tmp source is Nest's, so it is 0755; an rw destination is the user's", %{dir: dir} do
+    test "the tmp source is Nest's, so it is 0755; an rw or dev destination is the user's",
+         %{dir: dir} do
       # A `tmp` mount's source is `<scratch>/project/<slug>` — Nest's own
       # directory, bound *read-write* into the agent's sandbox — so it gets
-      # `Nest.FileModes`. An `rw` destination is a path the user named in
-      # `.nest`: it is created, and its mode is not ours to set.
+      # `Nest.FileModes`. An `rw` or `dev` destination is a path the user named
+      # in `.nest`: it is created, and its mode is not ours to set.
       source = Path.join([dir, "scratch", "project", "0123456789abcdef"])
       dest = Path.join([dir, "user", "mount"])
+      dev_dest = Path.join([dir, "user", "devmount"])
 
       caps = %{
         "net" => false,
@@ -425,7 +427,8 @@ defmodule Nest.ProjectConfigTest do
           "write" => [":workspace"],
           "project" => [
             %{"mode" => "tmp", "dest" => "~/scratch", "source" => source},
-            %{"mode" => "rw", "dest" => dest, "create" => true}
+            %{"mode" => "rw", "dest" => dest, "create" => true},
+            %{"mode" => "dev", "dest" => dev_dest, "create" => true}
           ]
         }
       }
@@ -437,10 +440,11 @@ defmodule Nest.ProjectConfigTest do
       assert mode(source) == 0o755
       assert mode(Path.dirname(source)) == 0o755
 
-      # Only that it exists: the destination's mode is not Nest's to set, and
+      # Only that they exist: the destination's mode is not Nest's to set, and
       # that is not pinnable host-independently — a `FileModes`-forced 0755 and a
       # umask-022 plain `mkdir_p` are the same observable.
       assert File.dir?(dest)
+      assert File.dir?(dev_dest)
     end
   end
 end

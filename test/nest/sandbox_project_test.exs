@@ -192,7 +192,13 @@ defmodule Nest.SandboxProjectTest do
       "source" => "/dev/null"
     }
 
+    # `test -c` is what makes the assertion discriminate: redirecting into a
+    # destination that is an *ordinary* file (which is what the bind produces
+    # when the source is absent or the flag is wrong) would also succeed, so the
+    # char-device check is what requires the bind to be real.
     script = """
+    [ -c #{dev_dest} ] && echo "dev=char" || echo "dev=notchar"
+    [ -c #{rw_dest} ] && echo "rw=char" || echo "rw=notchar"
     (echo -n x > #{dev_dest}) && echo "dev=ok" || echo "dev=fail"
     (echo -n x > #{rw_dest}) && echo "rw=ok" || echo "rw=fail"
     """
@@ -201,6 +207,8 @@ defmodule Nest.SandboxProjectTest do
     caps = caps([dev_mount, rw_mount], [])
 
     assert {:ok, out} = Sandbox.run(script, mounts, caps)
+    assert out =~ "dev=char"
+    assert out =~ "rw=char"
     assert out =~ "dev=ok"
     assert out =~ "rw=fail"
   end

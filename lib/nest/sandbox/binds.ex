@@ -37,8 +37,9 @@ defmodule Nest.Sandbox.Binds do
   alias Nest.Sandbox.{Mounts, Paths}
 
   @typedoc """
-  One bind: `source` is what is bound, `dest` where, and `mode` whether the
-  result may be written.
+  One bind: `source` is what is bound, `dest` where, and `mode` what kind of
+  bind it is — `:rw`/`:ro` for writability, `:dev` for a device passthrough
+  bind (`--dev-bind`, which is read-write).
   """
   @type spec :: {String.t(), String.t(), :rw | :ro | :dev}
 
@@ -108,17 +109,23 @@ defmodule Nest.Sandbox.Binds do
     |> Enum.reject(&dropped_at_container?(&1, unbackable, protected))
   end
 
-  # Three kinds of spec are dropped at the *container* and applied per call
-  # instead:
+  # Four kinds of spec are dropped at the *container*. Three are re-applied per
+  # call by the inner bwrap instead:
   #
   #   * the scratch, because a container binds host paths and this backend's
   #     scratch is the container's own `/tmp`;
   #   * a `mode = "tmp"` project mount, because its source is a path inside the
   #     container (`non_host_project_mounts/2`);
   #   * `.nest` and `AGENTS.md`, because the sandbox inside binds *those* itself
-  #     and the container's copy is not just redundant but wrong;
-  #   * a `mode = "dev"` project mount, because docker cannot bind a device node
-  #     through `-v` (it would be `nodev`) and refuses the mount by name.
+  #     and the container's copy is not just redundant but wrong.
+  #
+  # The fourth is dropped outright, not re-applied: a `mode = "dev"` project
+  # mount, because docker cannot bind a device node through `-v` (it would be
+  # `nodev`). The docker backend refuses that mount by name per call
+  # (`Nest.Sandbox.Backend.Docker.check_device_mounts/1`); dropping the spec
+  # here keeps it out of the container's `-v` list and its layout, and is also
+  # load-bearing because neither `Docker.mode_name/1` nor
+  # `CommandLine.bind_flag/1` has a `:dev` clause.
   #
   # The inner bwrap does not bind a spec's source: the container has already put
   # the source at the dest, and the inner bind is a self-bind whose job is to set
