@@ -196,8 +196,9 @@ defmodule Nest.Sandbox.Backend.Docker do
   # bind it. Refuse by name rather than let it fail as `bwrap: Can't bind mount
   # …: No such file or directory`, an ordinary `:enoent`.
   defp check_binds(mounts, caps) do
-    with :ok <- check_unbound_writes(mounts, caps) do
-      check_project_mounts(mounts, caps)
+    with :ok <- check_unbound_writes(mounts, caps),
+         :ok <- check_project_mounts(mounts, caps) do
+      check_device_mounts(caps)
     end
   end
 
@@ -230,6 +231,23 @@ defmodule Nest.Sandbox.Backend.Docker do
            "`mode = \"tmp\"` .nest mount needs a directory Nest makes, and on a " <>
            "docker space that directory would be a host path shared by every agent " <>
            "in the space. Use `mode = \"rw\"` for that mount."}
+    end
+  end
+
+  # A `mode = "dev"` mount is a device passthrough. The bwrap backend binds it
+  # with `--dev-bind`; docker would need `--device` on the container, and a
+  # `-v` bind of a device node is mounted `nodev` and unusable. Rather than
+  # silently emit a broken bind, refuse it by name and point at a bwrap space.
+  defp check_device_mounts(caps) do
+    case Binds.device_project_mounts(caps) do
+      [] ->
+        :ok
+
+      dests ->
+        {:error,
+         "The docker backend does not support device mounts (#{Enum.join(dests, ", ")}): " <>
+           "a `mode = \"dev\"` .nest mount needs `--dev-bind`, which only a bwrap " <>
+           "space has. Use a bwrap space for that mount."}
     end
   end
 
@@ -594,6 +612,9 @@ defmodule Nest.Sandbox.Backend.Docker do
     [{stage_dir(mounts), Paths.docker_stage_dir_sandbox(), :ro}]
   end
 
+  # No `:dev` clause on purpose: a `mode = "dev"` spec is dropped from the
+  # container's binds by `Binds.container_specs/1`, and that drop is load-bearing
+  # here — a `:dev` spec reaching `bind_args/1` would raise `FunctionClauseError`.
   defp mode_name(:rw), do: "rw"
   defp mode_name(:ro), do: "ro"
 

@@ -535,6 +535,11 @@ docker ps -a --format '{{.Names}}' | grep '^nest-space-' || echo "no nest contai
   agent ran first and every other agent in the space would write into it. The real
   fix is a container-local directory made by `mkdir_prefix/2` and bound by the
   inner bwrap; that is not done here.
+* **A `mode = "dev"` `.nest` mount is refused on a docker space**, by name, with a
+  pointer at a bwrap space. A device node needs `--dev-bind`, which only the
+  bwrap backend has; a `-v` bind of it is mounted `nodev` and unusable, and
+  docker would need `--device` on the container. The spec is also dropped from
+  the container's binds, so it never reaches `docker run -v`.
 * **A timed-out or cancelled docker command is not killed inside the container.**
   `ShellCmd` kills the process it started, which is the `docker` CLI; the command
   in the container keeps running (the inner `--die-with-parent` only covers the
