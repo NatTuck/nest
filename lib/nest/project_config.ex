@@ -7,7 +7,7 @@ defmodule Nest.ProjectConfig do
 
       [[mount]]
       path   = "~/.local/data/inkfish/uploads/test"
-      mode   = "rw" # "rw" | "tmp"
+      mode   = "rw" # "rw" | "tmp" | "dev"
       create = true      # default false
 
       [shell]
@@ -17,6 +17,12 @@ defmodule Nest.ProjectConfig do
   relative to the project root) and a `mode`:
 
     * `"rw"` — bind the host path read-write at its own path.
+    * `"dev"` — bind the host path as a **device** (`--dev-bind`), so device
+      nodes under it (e.g. `/dev/dri`) can be opened. A plain `"rw"` bind is
+      mounted `nodev`, which makes a device node unusable (`EACCES`), so a GPU
+      or other accelerator needs this mode. Only the `bwrap` backend supports
+      it; a `docker` space refuses it by name, and a `"none"` space ignores it
+      (it has no sandbox, and the host's devices are already visible).
     * `"tmp"` — bind a directory under the agent's scratch dir (the
       agent's own sub-directory of the space scratch dir) at `path`.
       On a `bwrap` space the backing directory is a host directory, so
@@ -103,7 +109,7 @@ defmodule Nest.ProjectConfig do
   alias Nest.ParseCache
   alias Nest.Sandbox.Mounts
 
-  @modes ~w(rw tmp)
+  @modes ~w(rw tmp dev)
 
   @typedoc "A project mount with its host path expanded."
   @type mount :: map()
@@ -287,7 +293,7 @@ defmodule Nest.ProjectConfig do
   defp fetch_mode(map) do
     case Map.get(map, "mode") do
       mode when mode in @modes -> {:ok, mode}
-      _ -> {:error, "mount mode must be one of: rw, tmp"}
+      _ -> {:error, "mount mode must be one of: rw, tmp, dev"}
     end
   end
 
@@ -431,6 +437,8 @@ defmodule Nest.ProjectConfig do
 
   defp source_for(%{"mode" => "rw", "dest" => dest}, _tmp_path), do: dest
 
+  defp source_for(%{"mode" => "dev", "dest" => dest}, _tmp_path), do: dest
+
   defp source_for(%{"mode" => "tmp", "dest" => dest}, tmp_path) when is_binary(tmp_path) do
     Path.join([tmp_path, "project", slug(dest)])
   end
@@ -500,8 +508,10 @@ defmodule Nest.ProjectConfig do
   The two are not the same kind of path. A `tmp` source is Nest's own
   (`<scratch>/project/<slug>`, from `source_for/2`) and is bound **read-write**
   into the agent's sandbox, so it is created through `Nest.FileModes`. An `rw`
-  destination is a path the user named in `.nest`, so it is only created — its
-  mode is whoever named it to decide.
+  or `dev` destination is a path the user named in `.nest`, so it is only
+  created — its mode is whoever named it to decide. (`dev` with `create = true`
+  `mkdir_p`s the destination too: a device mount's source is its dest, and the
+  directory may need to exist before bwrap can bind it.)
   """
   @spec ensure_dirs(map()) :: :ok
   def ensure_dirs(caps) do
@@ -509,7 +519,7 @@ defmodule Nest.ProjectConfig do
       %{"mode" => "tmp", "source" => source} when is_binary(source) ->
         FileModes.mkdir_p!(source)
 
-      %{"mode" => "rw", "create" => true, "dest" => dest} ->
+      %{"mode" => mode, "create" => true, "dest" => dest} when mode in ["rw", "dev"] ->
         File.mkdir_p!(dest)
 
       _ ->
@@ -572,6 +582,9 @@ defmodule Nest.ProjectConfig do
 
   defp render_mount(%{"dest" => dest, "mode" => "rw"}),
     do: "- read-write access to #{dest}"
+
+  defp render_mount(%{"dest" => dest, "mode" => "dev"}),
+    do: "- read-write device access to #{dest} (bwrap sandboxes only)"
 
   defp render_mount(%{"dest" => dest, "mode" => "tmp"}),
     do: "- #{dest} backed by a scratch directory under the agent /tmp"

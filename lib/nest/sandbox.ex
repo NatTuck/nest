@@ -670,6 +670,9 @@ defmodule Nest.Sandbox do
 
   defp bind_flag(:rw), do: "--bind"
   defp bind_flag(:ro), do: "--ro-bind"
+  # A `mode = "dev"` project mount: `--dev-bind` is the only bwrap bind that
+  # does not mount `nodev`, and a `nodev` bind makes a device node unusable.
+  defp bind_flag(:dev), do: "--dev-bind"
 
   # `nil` chdir means "no workspace": land in the scratch root when one is
   # bound (the effective cwd before the workspace was made explicit), else

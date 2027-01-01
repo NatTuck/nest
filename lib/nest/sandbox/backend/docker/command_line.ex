@@ -149,6 +149,10 @@ defmodule Nest.Sandbox.Backend.Docker.CommandLine do
     [bind_flag(mode), ShellEscape.escape(dest), ShellEscape.escape(dest)]
   end
 
+  # No `:dev` clause on purpose: a `mode = "dev"` spec is refused by name and
+  # dropped from the container's binds (`Binds.container_specs/1`, via
+  # `device_spec?/1`), which is load-bearing — a `:dev` spec reaching
+  # `inner_bind/2` would raise `FunctionClauseError` here.
   defp bind_flag(:rw), do: "--bind"
   defp bind_flag(:ro), do: "--ro-bind"
 
