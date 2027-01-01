@@ -273,6 +273,41 @@ defmodule Nest.Sandbox.Backend.DockerTest do
       assert payload(without_ws) =~ "--chdir '/tmp'"
     end
 
+    test ~s(refuses a `mode = "dev"` .nest mount, by name, and points at bwrap) do
+      # A device mount needs `--dev-bind`; a `-v` bind of a device node is
+      # mounted `nodev` and unusable, and docker would need `--device` on the
+      # container. Refuse it by name rather than emit a broken bind.
+      caps =
+        caps_with(%{
+          "project" => [
+            %{"mode" => "rw", "dest" => "/proj/data", "source" => "/proj/data"},
+            %{"mode" => "dev", "dest" => "/dev/dri", "source" => "/dev/dri"}
+          ]
+        })
+
+      assert {:error, reason} = Docker.command(mounts("/ws"), caps, "/tmp/.cmds/x.sh")
+      assert reason =~ "/dev/dri"
+      assert reason =~ ~s(mode = "dev")
+      assert reason =~ "bwrap"
+      refute reason =~ "/proj/data"
+    end
+
+    test ~s(the container's binds drop a `mode = "dev"` .nest mount) do
+      # The container cannot bind a device node with `-v` (nodev), and a
+      # `mode = "dev"` mount is refused per call anyway — the spec must not
+      # reach `docker run`'s `-v` list.
+      ws = workspace("nest_docker_dev_bind")
+
+      File.write!(Path.join(ws, ".nest"), """
+      [[mount]]
+      path = "/dev/dri"
+      mode = "dev"
+      """)
+
+      binds = Docker.container_binds(mounts(ws))
+      refute Enum.any?(binds, fn {_source, _dest, mode} -> mode == :dev end)
+    end
+
     test ~s(refuses a `mode = "tmp"` .nest mount, by name, and says the way out) do
       # A `mode = "tmp"` mount is backed by a directory Nest makes, and its source
       # is derived from the scratch root — which on this backend names a path
@@ -434,6 +469,9 @@ defmodule Nest.Sandbox.Backend.DockerTest do
         # One exception: a protected file that is *absent* is bound from
         # `/dev/null`, because the container does not bind it and there is nothing
         # at the dest to self-bind. That is the same mask the bwrap backend makes.
+        # A `mode = "dev"` mount never reaches this backend: it is refused by
+        # name (`check_device_mounts/1`) and dropped from the container's binds
+        # (`Binds.container_specs/1`), so the specs here are `:rw`/`:ro` only.
         expected =
           if source == "/dev/null",
             do: "--ro-bind /dev/null '#{dest}'",

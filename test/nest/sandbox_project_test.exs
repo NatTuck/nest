@@ -47,6 +47,20 @@ defmodule Nest.SandboxProjectTest do
     assert ["--bind", ^src, "/data/y"] = find_bind(args, "--bind", src)
   end
 
+  test "a dev project mount is bound with --dev-bind, not --bind", %{dir: dir} do
+    # A plain `--bind` is mounted `nodev`, which makes a device node unusable
+    # (`EACCES` — what radv reports as `VK_ERROR_INCOMPATIBLE_DRIVER`), so a
+    # `mode = "dev"` mount has to be `--dev-bind`.
+    ws = Path.join(dir, "ws")
+    File.mkdir_p!(ws)
+    mount = %{"dest" => "/dev/dri", "mode" => "dev", "create" => false, "source" => "/dev/dri"}
+    {:ok, args} = Sandbox.build(caps([mount], []), Mounts.new(ws, nil))
+    assert ["--dev-bind", "/dev/dri", "/dev/dri"] = find_bind(args, "--dev-bind", "/dev/dri")
+
+    refute Enum.chunk_every(args, 3, 1, :discard)
+           |> Enum.member?(["--bind", "/dev/dri", "/dev/dri"])
+  end
+
   test "protected .nest is ro-bound after the workspace bind", %{dir: dir} do
     ws = Path.join(dir, "ws")
     File.mkdir_p!(ws)
@@ -151,6 +165,44 @@ defmodule Nest.SandboxProjectTest do
     assert out =~ "present=1"
     assert out =~ "absent=1"
     assert out =~ "Device or resource busy"
+  end
+
+  test "a dev-bound device node can actually be opened, and a plain rw bind of it cannot",
+       %{dir: dir} do
+    # The whole point of `mode = "dev"`: `/dev/null` is a device node, so a
+    # `--bind` of it is mounted `nodev` and `open` fails `EACCES`, while
+    # `--dev-bind` opens. The write below is the earliest observable only the
+    # correct implementation produces.
+    ws = Path.join(dir, "ws")
+    File.mkdir_p!(ws)
+    dev_dest = Path.join(ws, "dev")
+    rw_dest = Path.join(ws, "rw")
+
+    dev_mount = %{
+      "dest" => dev_dest,
+      "mode" => "dev",
+      "create" => false,
+      "source" => "/dev/null"
+    }
+
+    rw_mount = %{
+      "dest" => rw_dest,
+      "mode" => "rw",
+      "create" => false,
+      "source" => "/dev/null"
+    }
+
+    script = """
+    (echo -n x > #{dev_dest}) && echo "dev=ok" || echo "dev=fail"
+    (echo -n x > #{rw_dest}) && echo "rw=ok" || echo "rw=fail"
+    """
+
+    mounts = Mounts.new(ws, nil)
+    caps = caps([dev_mount, rw_mount], [])
+
+    assert {:ok, out} = Sandbox.run(script, mounts, caps)
+    assert out =~ "dev=ok"
+    assert out =~ "rw=fail"
   end
 
   test "read maps a tmp project path to its source", %{dir: dir} do

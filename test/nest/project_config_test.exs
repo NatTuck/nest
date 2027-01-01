@@ -67,6 +67,18 @@ defmodule Nest.ProjectConfigTest do
       assert mount["dest"] == Path.expand("~/data/x")
     end
 
+    test "parses a dev mount and sources it at its own path", %{dir: dir} do
+      write_nest(dir, "[[mount]]\npath = \"/dev/dri\"\nmode = \"dev\"\n")
+      assert {:ok, %{"mounts" => [mount]}} = ProjectConfig.load(dir)
+      assert mount["mode"] == "dev"
+      assert mount["dest"] == "/dev/dri"
+
+      assert {:ok, merged} = ProjectConfig.effective_caps(caps(), Mounts.new(dir, "/tmp/agent"))
+
+      assert [%{"mode" => "dev", "source" => "/dev/dri", "dest" => "/dev/dri"}] =
+               merged["fs"]["project"]
+    end
+
     test "expands a relative path against the workspace", %{dir: dir} do
       write_nest(dir, "[[mount]]\npath = \"scratch\"\nmode = \"tmp\"\n")
       assert {:ok, %{"mounts" => [mount]}} = ProjectConfig.load(dir)
@@ -332,6 +344,11 @@ defmodule Nest.ProjectConfigTest do
       write_nest(dir, "[[mount]]\npath = \"~/x\"\nmode = \"rw\"\n")
       assert ProjectConfig.section(dir) =~ "Project sandbox config"
       assert ProjectConfig.section(dir) =~ Path.expand("~/x")
+    end
+
+    test "describes a dev mount as device access", %{dir: dir} do
+      write_nest(dir, "[[mount]]\npath = \"/dev/dri\"\nmode = \"dev\"\n")
+      assert ProjectConfig.section(dir) =~ "device access to /dev/dri"
     end
 
     test "describes the shell background cap", %{dir: dir} do

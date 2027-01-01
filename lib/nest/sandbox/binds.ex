@@ -5,8 +5,8 @@ defmodule Nest.Sandbox.Binds do
   This is the one derivation of the bind set, shared by the two backends that
   bind anything, so the two cannot drift:
 
-    * `Nest.Sandbox.Backend.Bwrap` renders each triple as `--bind`/`--ro-bind`
-      over the host.
+    * `Nest.Sandbox.Backend.Bwrap` renders each triple as
+      `--bind`/`--ro-bind`/`--dev-bind` over the host.
     * The docker backend renders the same list twice, because the container and
       the sandbox inside it bind at different layers: `-v source:dest:mode` for
       the container, and a self-bind of `dest` for the bwrap inside it (see
@@ -20,7 +20,8 @@ defmodule Nest.Sandbox.Binds do
     3. the scratch root at `#{Nest.Sandbox.Paths.sandbox_root()}` — the space
        scratch dir under bwrap, the container's own `/tmp` under docker — `rw`
        iff the mode writes `"/tmp"`;
-    4. the `.nest` project mounts, `rw`;
+    4. the `.nest` project mounts, `rw` (or `dev` for a `mode = "dev"` mount,
+       which needs `--dev-bind`: a plain bind is mounted `nodev`);
     5. the read-only mask over `.nest` and `AGENTS.md`, `ro`.
 
   Order is load-bearing: 5 has to come after 1 so the mask wins, and the
@@ -39,7 +40,7 @@ defmodule Nest.Sandbox.Binds do
   One bind: `source` is what is bound, `dest` where, and `mode` whether the
   result may be written.
   """
-  @type spec :: {String.t(), String.t(), :rw | :ro}
+  @type spec :: {String.t(), String.t(), :rw | :ro | :dev}
 
   @doc """
   The binds for `caps` on `mounts`.
@@ -115,7 +116,9 @@ defmodule Nest.Sandbox.Binds do
   #   * a `mode = "tmp"` project mount, because its source is a path inside the
   #     container (`non_host_project_mounts/2`);
   #   * `.nest` and `AGENTS.md`, because the sandbox inside binds *those* itself
-  #     and the container's copy is not just redundant but wrong.
+  #     and the container's copy is not just redundant but wrong;
+  #   * a `mode = "dev"` project mount, because docker cannot bind a device node
+  #     through `-v` (it would be `nodev`) and refuses the mount by name.
   #
   # The inner bwrap does not bind a spec's source: the container has already put
   # the source at the dest, and the inner bind is a self-bind whose job is to set
@@ -129,8 +132,15 @@ defmodule Nest.Sandbox.Binds do
   # bwrap.
   defp dropped_at_container?(spec, unbackable, protected) do
     container_scratch?(spec) or unbackable?(spec, unbackable) or
-      MapSet.member?(protected, spec)
+      MapSet.member?(protected, spec) or device_spec?(spec)
   end
+
+  # A `mode = "dev"` mount cannot be a container bind: docker needs `--device`
+  # for a device node, and a `-v` bind would be `nodev`. Dropping it here keeps
+  # the container's layout from carrying a spec the backend refuses per call
+  # (`Nest.Sandbox.Backend.Docker.check_device_mounts/1`).
+  defp device_spec?({_source, _dest, :dev}), do: true
+  defp device_spec?(_spec), do: false
 
   @doc """
   The `caps.fs.write` entries that name a path no bind step covers.
@@ -181,6 +191,21 @@ defmodule Nest.Sandbox.Binds do
       |> Enum.filter(&(&1["mode"] == "tmp"))
       |> Enum.map(& &1["dest"])
     end
+  end
+
+  @doc """
+  The `.nest` project mounts declared `mode = "dev"`, as dests.
+
+  A device mount is bound with `--dev-bind` on the bwrap backend; the docker
+  backend cannot carry a device node through a `-v` bind (it is mounted
+  `nodev`), so it refuses these by name instead of emitting a broken bind.
+  """
+  @spec device_project_mounts(map()) :: [String.t()]
+  def device_project_mounts(caps) do
+    caps
+    |> project_list()
+    |> Enum.filter(&(&1["mode"] == "dev"))
+    |> Enum.map(& &1["dest"])
   end
 
   # The caps shape of a mode that writes the workspace and the scratch — what a
@@ -251,8 +276,16 @@ defmodule Nest.Sandbox.Binds do
     caps
     |> project_list()
     |> Enum.filter(&is_binary(&1["source"]))
-    |> Enum.map(fn %{"dest" => dest, "source" => source} -> {source, dest, :rw} end)
+    |> Enum.map(fn mount ->
+      {mount["source"], mount["dest"], project_mode(mount)}
+    end)
   end
+
+  # A `mode = "dev"` mount is bound with `--dev-bind` so device nodes under it
+  # can actually be opened; bwrap's `--bind` is mounted `nodev` and makes a
+  # device node unusable (`EACCES`). Every other project mount stays `:rw`.
+  defp project_mode(%{"mode" => "dev"}), do: :dev
+  defp project_mode(_mount), do: :rw
 
   @doc """
   The `.nest` and `AGENTS.md` binds a call's caps ask for, as `{source, dest, :ro}`.
