@@ -19,3 +19,8 @@ create = true
 path   = "/run/user/1000"
 mode   = "rw"
 create = true
+
+[[mount]]
+path   = "/dev/dri"
+mode   = "dev"
+create = false
