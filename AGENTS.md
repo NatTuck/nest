@@ -55,6 +55,14 @@ disrupt prefix caching, except on compaction or user-initiated model change
 doesn't restrict codebase changes during development.
 - Specifically, that means our main system message is fixed once set and does
 not change except potentially on compaction.
+- IMPORTANT: Every code review must check for disallowed invalidations. Any
+violation is a hard failure and must absolutely not be approved or merged.
+- When agents are cloned, the request prefix **MUST NOT CHANGE, EVER, FOR ANY
+REASON**.
+- IMPORTANT: No code review must *ever* allow an invalidation of the prefix
+cache on clone, for either child. No exceptions, ever. No excuses.
+- IMPORTANT: "Already existing" is NOT AN EXCUSE for disallowed cache
+invalidations.
 - The main system message explains things that will always be true for the
 current session. This includes a fixed vocation, a fixed mode *catalog* (the two
 modes are code constants — `Nest.Modes` — so the catalog's bytes are the same for
